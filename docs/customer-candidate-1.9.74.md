@@ -1,6 +1,6 @@
 # GreenStreem 1.9.74 (110) candidate — November 28, 2026
 
-Status: signed candidate installed over the existing customer app on Samsung SM-X528U (R5GL65VKQ4K), app data preserved. MainActivity confirmed resumed. Not publicly published; website, feed, Discord and Play Store unchanged.
+Status: signed candidate installed over the existing customer app on Samsung SM-X528U (R5GL65VKQ4K), app data preserved. MainActivity confirmed resumed. Published to customer downloads and the in-app update feed on November 28, 2026. See customer-release-1.9.74.md for public verification. Discord and Play Store unchanged.
 
 ## Fixes
 
@@ -24,7 +24,7 @@ KrankyFrog's own provider, NAS and TV have not been directly retested. Cast sour
 
 ## Local artifacts
 
-In output/five-fixes/ (not committed/publicly uploaded):
+Original tested candidates in output/five-fixes/; identical packages are now published on customer downloads:
 
 - greenstreem-customer-1.9.74.apk — SHA256 9ae1e312f95911db188bdc6d2b8a0a77c8aa860f17546e165e0e9206f142fd15
 - greenstreem-recorder-windows-0.2.1.zip — SHA256 f0452bb57c9ee7d012022c7d3f79b40f643079b800d0035e7e808a34e5c2822b
