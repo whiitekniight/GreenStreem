@@ -86,14 +86,21 @@ class PcRecorderActivity: AppCompatActivity() {
         } };dialog.show()
     }
     private fun actions(job: JSONObject) {
-        val active=job.getString("state") in listOf("Scheduled","Recording") || job.optInt("weekly")==1
-        val choices=if(active) arrayOf("Stop / cancel recording") else if(job.optLong("bytes")>0) arrayOf("Play recording","Delete recording") else arrayOf("Delete recording")
-        AlertDialog.Builder(this).setTitle(job.getString("title")).setMessage(job.optString("detail").takeIf { it.isNotBlank() }).setItems(choices) { _,index ->
+        val active=job.getString("state") in listOf("Scheduled","Recording")
+        val choices=mutableListOf<String>().apply {
+            if(!active && job.optLong("bytes")>0) add("Play recording")
+            if(active || job.optInt("weekly")==1) add("Stop / cancel recording")
+            if(!active && job.optInt("weekly")!=1) add("Delete recording")
+            add("Recording details")
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(job.getString("title")).setItems(choices) { _,index ->
             when(choices[index]) {
+                "Recording details" -> AlertDialog.Builder(this).setTitle(job.getString("title"))
+                    .setMessage("${job.optString("state")} · ${job.optLong("bytes")} bytes\n${job.optString("detail").ifBlank { "No recording errors reported" }}").setPositiveButton("OK",null).show()
                 "Play recording" -> play(job)
-                else -> AlertDialog.Builder(this).setTitle(choices[index]+"?").setMessage(if(active) "The recorder will stop this schedule and its weekly repeats." else "This permanently deletes the saved file from the PC's recording folder.")
+                else -> AlertDialog.Builder(this).setTitle(choices[index]+"?").setMessage(if(choices[index].startsWith("Stop")) "The recorder will stop this schedule and its weekly repeats." else "This permanently deletes the saved file from the PC's recording folder.")
                     .setNegativeButton("Keep",null).setPositiveButton("Confirm") { _,_ -> lifecycleScope.launch {
-                        runCatching { if(active) PcRecorder.cancel(this@PcRecorderActivity,job.getString("id")) else PcRecorder.delete(this@PcRecorderActivity,job.getString("id")) }
+                        runCatching { if(choices[index].startsWith("Stop")) PcRecorder.cancel(this@PcRecorderActivity,job.getString("id")) else PcRecorder.delete(this@PcRecorderActivity,job.getString("id")) }
                             .onSuccess { home() }.onFailure { message(it.message ?: "PC recorder is unavailable") }
                     } }.show()
             }

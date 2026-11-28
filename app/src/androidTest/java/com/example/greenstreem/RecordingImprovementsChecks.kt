@@ -28,6 +28,8 @@ internal class RecordingImprovementsChecks(private val i: Instrumentation) {
     }
     fun run() {
         check(c.packageName.endsWith(".feedbackcheck"))
+        val oldAuto=android.provider.Settings.System.getInt(c.contentResolver,"accelerometer_rotation",1)
+        val oldRotation=android.provider.Settings.System.getInt(c.contentResolver,"user_rotation",0)
         val prefs=c.getSharedPreferences("recordings",0);prefs.edit().clear().commit();PcRecorder.forget(c)
         val remoteState=java.util.concurrent.atomic.AtomicReference("Scheduled")
         val captured=java.util.concurrent.atomic.AtomicReference<JSONObject?>(null)
@@ -37,6 +39,15 @@ internal class RecordingImprovementsChecks(private val i: Instrumentation) {
                 requests.add(s.method.toString()+" "+s.uri)
                 val posted=mutableMapOf<String,String>()
                 if(s.method==Method.POST) s.parseBody(posted)
+                if(s.uri.endsWith("/content")) {
+                    check(s.headers["authorization"]=="Bearer fixture-only")
+                    val bytes=i.context.assets.open("feedback-cast.ts").use { it.readBytes() }
+                    val range=RecordingByteRange.parse(s.headers["range"],bytes.size.toLong())
+                    return newFixedLengthResponse(if(s.headers.containsKey("range")) Response.Status.PARTIAL_CONTENT else Response.Status.OK,"video/mp2t",bytes.inputStream().apply { skip(range.start) },range.length).apply {
+                        addHeader("Accept-Ranges","bytes")
+                        if(s.headers.containsKey("range")) addHeader("Content-Range","bytes ${range.start}-${range.start+range.length-1}/${bytes.size}")
+                    }
+                }
                 val response=when(s.uri) {
                     "/v1/info" -> JSONObject().put("version","0.2.0")
                     "/v1/pair" -> JSONObject().put("token","fixture-only")
@@ -45,7 +56,7 @@ internal class RecordingImprovementsChecks(private val i: Instrumentation) {
                     } else JSONObject().put("folder","Fixture computer storage").put("jobs",JSONArray((1..40).map { n ->
                         JSONObject().put("id","remote-$n").put("title","Computer recording $n").put("channel","Fixture")
                             .put("start",System.currentTimeMillis()+n*60000).put("end",System.currentTimeMillis()+n*60000+30000)
-                            .put("state",remoteState.get()).put("bytes",0).put("weekly",0).put("detail","")
+                            .put("state",remoteState.get()).put("bytes",1024).put("weekly",0).put("detail","Recording drive is unavailable")
                     }))
                     else -> return newFixedLengthResponse(Response.Status.OK,"audio/x-mpegurl","#EXTM3U\n#EXTINF:-1 group-title=\"Fixture\",Fixture\nhttp://127.0.0.1:$listeningPort/live.ts")
                 }
@@ -122,9 +133,26 @@ internal class RecordingImprovementsChecks(private val i: Instrumentation) {
             remoteState.set("Completed")
             waitFor("Computer status did not auto-refresh") { ui { (0 until list().adapter.count).any { list().adapter.getItem(it).toString().let { value -> value.contains("Computer recording 40") && value.contains("Completed") } } } }
             check(ui { list().firstVisiblePosition }==previous) { "Auto-refresh reset the recordings scroll position" }
+            ui { val index=(0 until list().adapter.count).first { list().adapter.getItem(it).toString().contains("Computer recording") };list().performItemClick(list().getChildAt(0),index,index.toLong()) }
+            waitFor("Partial/error detail hid Play recording") { i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Play recording")?.isNotEmpty()==true }
+            tap("Recording details");tap("OK")
+            ui { val index=(0 until list().adapter.count).first { list().adapter.getItem(it).toString().contains("Computer recording") };list().performItemClick(list().getChildAt(0),index,index.toLong()) }
+            tap("Play recording")
+            waitFor("Computer recording did not replay") { ui { (RecordingsActivity::class.java.getDeclaredField("player").apply { isAccessible=true }.get(page) as? androidx.media3.exoplayer.ExoPlayer)?.playbackState==androidx.media3.common.Player.STATE_READY } }
+            ui { page.onBackPressedDispatcher.onBackPressed() }
+            for(orientation in listOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)) {
+                ui { page.requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+                i.uiAutomation.setRotation(if(orientation==1) android.view.Surface.ROTATION_0 else android.view.Surface.ROTATION_90)
+                Thread.sleep(900)
+                check(ui { page.resources.configuration.orientation==(if(orientation==1) 1 else 2) }) { "Recordings did not rotate" }
+                check(ui { list().height>=page.findViewById<View>(android.R.id.content).height/2 }) { "Recordings controls still crowd out the list" }
+                i.uiAutomation.takeScreenshot()?.let { image -> java.io.FileOutputStream(java.io.File(c.filesDir,"mobile-recordings-$orientation.png")).use { image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) };image.recycle() }
+            }
             check(ui { page.window.decorView.findViewWithTag<View>("screen_back")!=null }) { "Recordings has no visible Back button" }
             android.util.Log.i("RecordingImprovementsChecks","PASS record now; local/remote weekly and padding; DST/idempotence/cancel; in-place guide dot; unified computer/device library; auto-refresh preserves scroll; visible Back")
         } finally {
+            i.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+            for((key,value) in listOf("user_rotation" to oldRotation,"accelerometer_rotation" to oldAuto)) i.uiAutomation.executeShellCommand("settings put system $key $value").close()
             ui { recordings?.finish();main?.finish();RecordingSchedule.jobs(c).filter { it.state in listOf("Scheduled","Recording") || it.weekly }.forEach { RecordingSchedule.cancel(c,it) } }
             prefs.edit().clear().commit();PcRecorder.forget(c);server.stop()
         }

@@ -3,17 +3,19 @@ package com.example.greenstreem
 @Suppress("DEPRECATION")
 class RecordingLifecycleTest : android.app.Instrumentation() {
     private var nativeCastTarget: String?=null
+    private var recoveryUi=false
     private var guideUi=false
     private var improvementsUi=false
     private var priorityUi=false
     private var permissionUi=false
     private var storageProbe=false
     private var fallbackUi=false
-    override fun onCreate(arguments: android.os.Bundle?) { improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
+    override fun onCreate(arguments: android.os.Bundle?) { recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
     override fun onStart() {
         val result=android.os.Bundle()
         try {
-            if(improvementsUi) { RecordingImprovementsChecks(this).run() }
+            if(recoveryUi) { CastRecoveryChecks(this).run() }
+            else if(improvementsUi) { RecordingImprovementsChecks(this).run() }
             else if(priorityUi) { PriorityFeedbackChecks(this).run() }
             else if(guideUi) { GuideFeedbackChecks(this,nativeCastTarget).run() }
             else if(storageProbe) {
@@ -64,7 +66,7 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
                 val field=RecordingsActivity::class.java.getDeclaredField("folderPicker").apply { isAccessible=true }
                 (field.get(activity) as androidx.activity.result.ActivityResultLauncher<*>).unregister()
             }
-            tap("Recording storage");tap("Choose local / USB folder");tap("Device storage")
+            tap("Options");tap("Recording storage");tap("Choose local / USB folder");tap("Device storage")
             val limit=System.currentTimeMillis()+7000
             while(!prefs.getString("recording_tree_uri","").orEmpty().startsWith("file:") && System.currentTimeMillis()<limit) Thread.sleep(100)
             assertTrue("Fallback saves usable local storage",prefs.getString("recording_tree_uri","").orEmpty().startsWith("file:"))
@@ -153,7 +155,7 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
                 val guidance=all.any { it.startsWith("Scheduling needs permission") }
                 assertEquals(!RecordingSchedule.alarmAllowed(targetContext),guidance)
                 if(RecordingSchedule.jobs(targetContext).isEmpty()) assertTrue("Empty list explains scheduling",all.any { it.startsWith("No recordings yet.") })
-                assertTrue("Storage controls still present",all.contains("Recording storage"))
+                assertTrue("Storage controls still present",all.contains("Options"))
             }
         } finally { runOnMainSync { activity.finish() } }
     }

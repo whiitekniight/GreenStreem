@@ -39,43 +39,43 @@
         <service android:name=".RecordingShareService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".CastMediaRelayService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="com.example.greenstreem.GreenStreemCastOptions" />
-        <activity android:name=".SharedRecordingsActivity" android:exported="false" android:screenOrientation="landscape" android:theme="@style/Theme.GreenStreem.NoActionBar" />
+        <activity android:name=".SharedRecordingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <receiver android:name=".RecordingAlarm" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-        <activity android:name=".PcRecorderActivity" android:exported="false" android:screenOrientation="landscape" android:theme="@style/Theme.GreenStreem.NoActionBar" />
-        <activity android:name=".RecordingsActivity" android:exported="false" android:screenOrientation="landscape" android:theme="@style/Theme.GreenStreem.NoActionBar" />
+        <activity android:name=".PcRecorderActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
+        <activity android:name=".RecordingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <activity android:name=".MaintenanceActivity" android:exported="false" />
         <activity
-            android:name=".MainActivity"
+            android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
             android:exported="false"
-            android:screenOrientation="landscape" />
+            android:screenOrientation="unspecified" />
 
         <activity
             android:name=".SetupActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".XtreamLoginActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".M3uLoginActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
 
@@ -83,96 +83,96 @@
         <activity
             android:name=".PlaylistSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".PlaylistManagerActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".TvSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".PlaybackSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".DownloadSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".AdvancedSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <activity
             android:name=".BackupRestoreActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".PlaylistProfileSettingsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".ChannelSortingModeActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <activity
             android:name=".ManualChannelSortingActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".ManageGroupsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".GroupSortingActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".SearchActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SeriesDetailsActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar" />
 
         <activity
             android:name=".EpgActivity"
             android:exported="false"
-            android:screenOrientation="landscape" />
+            android:screenOrientation="unspecified" />
 
         <activity
             android:name=".SplashActivity"
             android:exported="true"
             android:banner="@drawable/tv_banner"
-            android:screenOrientation="landscape"
+            android:screenOrientation="unspecified"
             android:theme="@style/Theme.GreenStreem.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

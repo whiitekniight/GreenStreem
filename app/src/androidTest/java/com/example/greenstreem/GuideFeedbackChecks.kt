@@ -70,6 +70,8 @@ internal class GuideFeedbackChecks(private val i: Instrumentation, private val n
 
     fun run() {
         check(c.packageName.endsWith(".feedbackcheck")) { "Run only with feedback-check.init.gradle isolated package" }
+        val oldAuto=android.provider.Settings.System.getInt(c.contentResolver,"accelerometer_rotation",1)
+        val oldRotation=android.provider.Settings.System.getInt(c.contentResolver,"user_rotation",0)
         val loads = CopyOnWriteArrayList<String>()
         val titles = CopyOnWriteArrayList<String>()
         val data = i.context.assets.open("feedback-cast.ts").use { it.readBytes() }
@@ -181,6 +183,26 @@ internal class GuideFeedbackChecks(private val i: Instrumentation, private val n
             waitFor("Quick-panel guide refresh did not complete",30000) { prefs.getLong("epg_last_refreshed_at",0)>refreshedBefore }
 
 
+            if(!c.packageManager.hasSystemFeature("android.software.leanback")) {
+                for(orientation in listOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)) {
+                    ui { main.requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+                    i.uiAutomation.setRotation(if(orientation==1) android.view.Surface.ROTATION_0 else android.view.Surface.ROTATION_90)
+                    waitFor("Mobile orientation did not change") { ui { main.resources.configuration.orientation==(if(orientation==1) android.content.res.Configuration.ORIENTATION_PORTRAIT else android.content.res.Configuration.ORIENTATION_LANDSCAPE) } }
+                    ui { MainActivity::class.java.getDeclaredMethod("showVodOptions",Any::class.java).apply { isAccessible=true }.invoke(main,XtreamVodStream(1,"Inset fixture",1,null,"fixture","mp4","http://127.0.0.1:${server.listeningPort}/fixture.mp4")) }
+                    Thread.sleep(650)
+                    val dialog=ui { MainActivity::class.java.getDeclaredField("currentActionDialog").apply { isAccessible=true }.get(main) as android.app.Dialog }
+                    val play=ui { text(dialog.window!!.decorView,"Play")!! }
+                    val bounds=screenRect(play)
+                    check(bounds.height()==ui { play.height }) { "Movie action is vertically clipped" }
+                    i.uiAutomation.takeScreenshot()?.let { image -> java.io.FileOutputStream(File(c.filesDir,"mobile-details-$orientation.png")).use { image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) };image.recycle() }
+                    val safe=ui { androidx.core.view.ViewCompat.getRootWindowInsets(dialog.window!!.decorView)!!.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()) }
+                    val windowRect=screenRect(dialog.window!!.decorView)
+                    check(bounds.bottom<=windowRect.bottom-safe.bottom && bounds.left>=windowRect.left+safe.left) { "Movie controls overlap navigation: $bounds window=$windowRect safe=$safe" }
+                    ui { dialog.dismiss() }
+                }
+                android.util.Log.i("GuideFeedbackChecks","PASS portrait/landscape without activity recreation; movie actions above system navigation")
+            }
+
             val castField = TvCastingController::class.java.getDeclaredField("sessionDlna").apply { isAccessible=true }
             val adapter=rows.adapter as EpgRowAdapter
             if(nativeCastTarget!=null) {
@@ -244,7 +266,12 @@ internal class GuideFeedbackChecks(private val i: Instrumentation, private val n
             Thread.sleep(800)
             check(loads.size==loadCount) { "Reselecting the same channel unnecessarily restarted casting" }
             check(i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Looking for TVs")?.isEmpty()!=false) { "Retune opened TV discovery" }
-            ui { castField.set(null,null); CastMediaRelayService.stop(c) }
+            ui {
+                val controller=MainActivity::class.java.getDeclaredMethod("getTvCasting").apply { isAccessible=true }.invoke(main) as TvCastingController
+                TvCastingController::class.java.getDeclaredMethod("command",String::class.java,Long::class.javaPrimitiveType).apply { isAccessible=true }.invoke(controller,"stop",0L)
+                check(!controller.isCasting) { "Stop left the app stuck casting" }
+                check(main.window.decorView.findViewWithTag<View>("cast_playback_notice")?.visibility!=View.VISIBLE) { "Stop left a frozen casting screen" }
+            }
 
             }
 
@@ -279,6 +306,7 @@ internal class GuideFeedbackChecks(private val i: Instrumentation, private val n
             android.util.Log.i("GuideFeedbackChecks","PASS movie Right x3=90s, Left x2=30s; expanded Right reaches Subtitles without seeking")
             i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             check(!main.isFinishing) { "Short Back unexpectedly exited the app" }
+            if(c.packageManager.hasSystemFeature("android.software.leanback")) {
             val t=SystemClock.uptimeMillis()
             i.sendKeySync(KeyEvent(t,t,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0))
             Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout()+250L)
@@ -289,8 +317,11 @@ internal class GuideFeedbackChecks(private val i: Instrumentation, private val n
             }.lineSequence().filter { it.contains('/') }.lastOrNull()?.substringBefore('/')
             check(home!=null) { "Could not resolve Home launcher for the test" }
             waitFor("TV Home not visible after long Back") { i.uiAutomation.rootInActiveWindow?.packageName?.toString()==home }
-            android.util.Log.i("GuideFeedbackChecks","PASS tablet swipes/header pixels; fixed cursor; refresh menu; cast retune/rapid selection; short Back and long Back Home")
+            }
+            android.util.Log.i("GuideFeedbackChecks","PASS swipes/header pixels; fixed cursor; refresh menu; cast retune/rapid selection/stop; movie controls and TV Back where applicable")
         } finally {
+            i.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+            for((key,value) in listOf("user_rotation" to oldRotation,"accelerometer_rotation" to oldAuto)) i.uiAutomation.executeShellCommand("settings put system $key $value").close()
             ui {
                 if(nativeCastTarget!=null && activity!=null) runCatching {
                     val manager=com.google.android.gms.cast.framework.CastContext.getSharedInstance(activity!!).sessionManager

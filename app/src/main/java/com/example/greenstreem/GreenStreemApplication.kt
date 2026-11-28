@@ -34,6 +34,10 @@ class GreenStreemApplication : Application() {
         RecordingSchedule.restore(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity.packageManager.hasSystemFeature("android.software.leanback") ||
+                    activity.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION) {
+                    activity.requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                }
                 activity.applyGreenStreemFullscreenSafely()
             }
 
@@ -58,7 +62,11 @@ private fun Activity.applyGreenStreemFullscreenSafely() {
     try {
         val isTv = isGreenStreemTvMode()
         val window = window
+        window.decorView.setBackgroundColor(Color.rgb(16,24,32))
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (!packageManager.hasSystemFeature("android.software.leanback")) {
+            findViewById<View>(android.R.id.content)?.applySafeSystemInsets()
+        }
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN
@@ -120,3 +128,15 @@ private fun Activity.isGreenStreemTvMode(): Boolean {
 
 private val fullscreenHandler = Handler(Looper.getMainLooper())
 private const val MOBILE_SYSTEM_BARS_VISIBLE_MS = 10_000L
+
+internal fun View.applySafeSystemInsets() {
+    if (getTag(com.example.greenstreem.R.id.safe_insets_applied) == true) return
+    setTag(com.example.greenstreem.R.id.safe_insets_applied, true)
+    val left=paddingLeft; val top=paddingTop; val right=paddingRight; val bottom=paddingBottom
+    androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+        val safe=insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        view.setPadding(left+safe.left,top+safe.top,right+safe.right,bottom+safe.bottom)
+        insets
+    }
+    androidx.core.view.ViewCompat.requestApplyInsets(this)
+}

@@ -38,6 +38,11 @@ class CastMediaRelayService: Service() {
             check(port>0 && key.isNotBlank()) { "Preparing recording for TV…" }
             return "http://${CastSupport.localAddress()}:$port/$key/video.${source?.name?.substringAfterLast('.',"ts") ?: "ts"}"
         }
+        internal fun liveProblem(): String? {
+            val engine=live ?: return if(liveSource==null) "Casting stopped. Tap Cast to reconnect." else null
+            return engine.failure ?: if(android.os.SystemClock.elapsedRealtime()-engine.lastProgressMs>60_000)
+                "The TV stream is unavailable. Tap Cast to reconnect, or keep watching on this device." else null
+        }
         fun stop(c: Context) { c.stopService(Intent(c,CastMediaRelayService::class.java)) }
     }
     private var server: NanoHTTPD?=null
@@ -52,7 +57,8 @@ class CastMediaRelayService: Service() {
         startForeground(805,n.setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Casting ${liveSource?.title ?: source?.name}")
             .setContentText("Keep this device connected to Wi-Fi")
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop casting",stop).setOngoing(true).build())
-        live?.close();live=null
+        val previous=live;live=null
+        previous?.let { kotlin.concurrent.thread(name="Cast relay cleanup",isDaemon=true) { it.close() } }
         liveSource?.let { live=CastLiveStream(it,java.io.File(cacheDir,"cast-live-${UUID.randomUUID()}"));liveKey=key }
         if(server!=null) return START_NOT_STICKY
         try {
@@ -104,5 +110,5 @@ class CastMediaRelayService: Service() {
         } catch(e: Exception) { stopSelf() }
         return START_NOT_STICKY
     }
-    override fun onDestroy() { server?.stop(); server=null;live?.close();live=null;liveSource=null; port=0; key=""; source=null; wake?.let { if(it.isHeld) it.release() }; wake=null; super.onDestroy() }
+    override fun onDestroy() { server?.stop(); server=null;val previous=live;live=null;previous?.let { kotlin.concurrent.thread(name="Cast relay cleanup",isDaemon=true) { it.close() } };liveSource=null; port=0; key=""; source=null; wake?.let { if(it.isHeld) it.release() }; wake=null; super.onDestroy() }
 }

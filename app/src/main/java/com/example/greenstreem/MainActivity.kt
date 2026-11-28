@@ -302,7 +302,23 @@ class MainActivity : FragmentActivity() {
     private var didInitialCategoryLoad = false
     private var lastVodAudioWarningKey: String? = null
     private var currentVodUrl: String? = null
-    private val tvCasting by lazy { TvCastingController(this) }
+    private val tvCasting: TvCastingController by lazy { TvCastingController(this) { active ->
+        updateCastingNotice(active)
+        if(!active && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            if(player?.playbackState==androidx.media3.common.Player.STATE_IDLE) player?.prepare()
+            player?.play()
+        }
+    } }
+    private fun updateCastingNotice(active: Boolean) {
+        if(!::playerView.isInitialized) return
+        val notice=playerView.findViewWithTag<TextView>("cast_playback_notice") ?: TextView(this).apply {
+            tag="cast_playback_notice";text="Casting to TV\nTap here for TV controls";textSize=19f
+            gravity=android.view.Gravity.CENTER;setTextColor(android.graphics.Color.WHITE);setBackgroundColor(0xff101820.toInt())
+            setOnClickListener { tvCasting.showControlsOnTap() }
+            playerView.addView(this,android.widget.FrameLayout.LayoutParams(-1,-1))
+        }
+        notice.visibility=if(active) View.VISIBLE else View.GONE
+    }
     private var currentVodTitle: String? = null
     private var seriesEpisodeUrls: List<String> = emptyList()
     private var seriesEpisodeTitles: List<String> = emptyList()
@@ -4527,13 +4543,8 @@ class MainActivity : FragmentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        content.addView(
-            buttons,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        val actionScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(buttons) }
+        content.addView(actionScroll, LinearLayout.LayoutParams(-1,-2))
 
         val previewImage = when (item) {
             is XtreamVodStream -> item.streamIcon
@@ -4585,6 +4596,7 @@ class MainActivity : FragmentActivity() {
         }
         dialog.setContentView(root)
         dialog.show()
+        if (!packageManager.hasSystemFeature("android.software.leanback")) content.applySafeSystemInsets()
         buttons.post { buttons.getChildAt(0)?.requestFocus() }
     }
 
@@ -4787,7 +4799,9 @@ class MainActivity : FragmentActivity() {
             background = AppearanceTheme.buttonBackground(this@MainActivity)
             val horizontalPadding = if (isTvUiMode()) dp(12) else dp(10)
             setPadding(horizontalPadding, dp(10), horizontalPadding, dp(10))
+            if(!isTvUiMode()) minHeight=dp(48)
             minWidth = when {
+                !isTvUiMode() && label == "External player" -> dp(118)
                 !isTvUiMode() -> dp(86)
                 label == "Open in external player" -> dp(230)
                 label == "External player" -> dp(168)
@@ -4819,6 +4833,7 @@ class MainActivity : FragmentActivity() {
             background = AppearanceTheme.buttonBackground(this@MainActivity)
             setPadding(dp(6), dp(8), dp(6), dp(8))
             minWidth = when {
+                !isTvUiMode() && label == "External player" -> dp(118)
                 !isTvUiMode() -> dp(86)
                 label == "External player" -> dp(164)
                 label == "Download" -> dp(126)
@@ -6724,10 +6739,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if(::topInfo.isInitialized) updateLibraryHeaderChrome()
+        if(::rvContent.isInitialized) (rvContent.layoutManager as? GridLayoutManager)?.spanCount=calculatePosterSpanCount()
+    }
+
     private fun calculatePosterSpanCount(): Int {
         if (isTvUiMode()) return 7
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
-        return (widthDp / 150f).toInt().coerceIn(5, 8)
+        return (widthDp / 150f).toInt().coerceIn(2, 8)
     }
 
     private fun ensurePosterLayout() {

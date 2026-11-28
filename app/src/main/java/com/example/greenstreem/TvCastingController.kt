@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** One Cast button and one device list. No app receivers, app pairing, or protocol choices. */
-internal class TvCastingController(private val activity: FragmentActivity) {
+internal class TvCastingController(private val activity: FragmentActivity,private val onStateChanged: (Boolean)->Unit = {}) {
     // Keep the active TV across player-screen recreation without retaining any Activity or callbacks.
     private companion object {
         var sessionDlna: DlnaCasting.Device?=null
@@ -30,6 +30,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
         val mediaLoadMutex=Mutex()
     }
     private val scope get()=activity.lifecycleScope
+    private var sessionWatchdog: Job?=null
     private var dlnaJob: Job?=null
     private var mediaLoadJob: Job?=null
     private var chooser: AlertDialog?=null
@@ -65,14 +66,37 @@ internal class TvCastingController(private val activity: FragmentActivity) {
         override fun onSessionResumeFailed(session: CastSession,error: Int) { googlePending=null }
         override fun onSessionEnded(session: CastSession,error: Int) {
             val wasActive=activeGoogle; activeGoogle=false;sessionLoadedUrl=null; unregisterGoogleCallback(session)
-            if(wasActive && activeDlna==null) CastMediaRelayService.stop(activity)
+            if(wasActive && activeDlna==null) { CastMediaRelayService.stop(activity);onStateChanged(false) }
         }
         override fun onSessionStarting(session: CastSession) {}
         override fun onSessionEnding(session: CastSession) {}
         override fun onSessionResuming(session: CastSession,id: String) {}
         override fun onSessionSuspended(session: CastSession,reason: Int) {}
     }
+    private fun watchSession() {
+        sessionWatchdog?.cancel()
+        sessionWatchdog=scope.launch {
+            while(isActive && isCasting) {
+                delay(2000)
+                if(mediaLoadJob?.isActive==true) continue
+                if(requestedMedia?.live==true && requestedMedia?.url?.substringBefore('?')?.endsWith(".ts",true)==true) {
+                    val trouble=CastMediaRelayService.liveProblem()
+                    if(trouble!=null) {
+                        command("stop");message(trouble);break
+                    }
+                }
+            }
+        }
+    }
+    private fun clearSession() {
+        val wasCasting=isCasting
+        activeDlna=null;activeGoogle=false;sessionLoadedUrl=null;requestedMedia=null
+        sessionWatchdog?.cancel();sessionWatchdog=null
+        controls?.dismiss();CastMediaRelayService.stop(activity)
+        if(wasCasting) onStateChanged(false)
+    }
     init { activity.lifecycle.addObserver(object: androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onStart(owner: androidx.lifecycle.LifecycleOwner) { if(isCasting) { onStateChanged(true);watchSession() } }
         override fun onStop(owner: androidx.lifecycle.LifecycleOwner) { stopDiscovery() }
         override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { close() }
     }) }
@@ -92,7 +116,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
     fun replaceMedia(media: CastSupport.Media,started: ()->Unit={}): Boolean {
         val dlna=activeDlna
         if(dlna==null && !activeGoogle) return false
-        if(media.url==sessionLoadedUrl && mediaLoadJob?.isActive!=true) {
+        if(media.url==sessionLoadedUrl && mediaLoadJob?.isActive!=true && (!media.live || !media.url.substringBefore('?').endsWith(".ts",true) || CastMediaRelayService.liveProblem()==null)) {
             requestedMedia=media;requestedStarted=started;started();return true
         }
         requestedMedia=media
@@ -168,7 +192,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
     }
     private suspend fun prepare(media: CastSupport.Media,google: Boolean=false): CastSupport.Media {
         if(media.live && media.url.substringBefore('?').endsWith(".ts",true)) {
-            message("Preparing video for your TV…")
+            message("Preparing video for your TV...")
             CastMediaRelayService.beginLive(activity.applicationContext,media)
             repeat(450) {
                 val url=CastMediaRelayService.liveUrl(google)
@@ -207,10 +231,10 @@ internal class TvCastingController(private val activity: FragmentActivity) {
                 check(playing) { "The TV could not play this video format. Phone playback is still available." }
                 activeDlna=device; activeGoogle=false; activeLive=media.live;sessionLoadedUrl=media.url
                 if(media.relay==null && !prepared.proxied) CastMediaRelayService.stop(activity)
-                started(); chooser?.dismiss()
+                onStateChanged(true);watchSession();started(); chooser?.dismiss()
             }.onFailure {
                 if(it is CancellationException) throw it
-                CastMediaRelayService.stop(activity);message(it.message ?: "The TV could not play this video")
+                clearSession();message(it.message ?: "The TV could not play this video")
             }
         } }
     }
@@ -243,9 +267,10 @@ internal class TvCastingController(private val activity: FragmentActivity) {
                 var accepted=false
                 var reported=false
                 fun failed() {
-                    if(attempt!=googleAttempt || reported || accepted) return
-                    reported=true; activeGoogle=false; googleLoadTimeout?.cancel()
-                    CastMediaRelayService.stop(activity)
+                    if(attempt!=googleAttempt || reported) return
+                    if(accepted) { reported=true;command("stop");message("Casting was interrupted. Playback is available on this device; tap Cast to reconnect.");return }
+                    reported=true; googleLoadTimeout?.cancel()
+                    clearSession()
                     message("This TV could not play this video format. You can keep watching on your phone.")
                 }
                 googleCallback=object: RemoteMediaClient.Callback() {
@@ -254,9 +279,9 @@ internal class TvCastingController(private val activity: FragmentActivity) {
                         if(!accepted && client.mediaStatus?.playerState==com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PLAYING) {
                             accepted=true; googleLoadTimeout?.cancel(); activeGoogle=true; activeDlna=null; activeLive=media.live;sessionLoadedUrl=pending.first.url
                             if(pending.first.relay==null && !media.proxied) CastMediaRelayService.stop(activity)
-                            pending.second(); chooser?.dismiss()
+                            onStateChanged(true);watchSession();pending.second(); chooser?.dismiss()
                         }
-                        if(!accepted && client.mediaStatus?.playerState==com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE &&
+                        if(client.mediaStatus?.playerState==com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE &&
                             client.mediaStatus?.idleReason==com.google.android.gms.cast.MediaStatus.IDLE_REASON_ERROR) failed()
                     }
                     override fun onMediaError(error: com.google.android.gms.cast.MediaError) { failed() }
@@ -269,7 +294,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
                 }
             }.onFailure {
                 if(it is CancellationException) throw it
-                CastMediaRelayService.stop(activity);message(it.message ?: "Could not cast this video")
+                clearSession();message(it.message ?: "Could not cast this video")
             }
         } }
     }
@@ -298,11 +323,14 @@ internal class TvCastingController(private val activity: FragmentActivity) {
             googlePending=null
             unregisterGoogleCallback(castContext?.sessionManager?.currentCastSession)
         }
+        val stoppedDlna=if(action=="stop") activeDlna else null
+        val stoppedGoogle=action=="stop" && activeGoogle
+        if(action=="stop") clearSession()
         scope.launch {
             runCatching {
-                val dlna=activeDlna
+                val dlna=stoppedDlna ?: activeDlna
                 when {
-                    activeGoogle -> {
+                    activeGoogle || stoppedGoogle -> {
                         val client=castContext?.sessionManager?.currentCastSession?.remoteMediaClient ?: error("TV disconnected")
                         when(action) {
                             "toggle" -> if(client.mediaStatus?.playerState==com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PLAYING) client.pause()
@@ -320,7 +348,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
                     }
                     else -> error("No TV connected")
                 }
-                if(action=="stop") { activeDlna=null; activeGoogle=false; controls?.dismiss(); CastMediaRelayService.stop(activity) }
+
             }.onFailure { message(it.message ?: "TV command failed") }
         }
     }
@@ -361,6 +389,7 @@ internal class TvCastingController(private val activity: FragmentActivity) {
         }
     }
     fun close() {
+        sessionWatchdog?.cancel();sessionWatchdog=null
         mediaLoadJob?.cancel()
         stopDiscovery(); chooser?.dismiss(); controls?.dismiss()
         unregisterGoogleCallback(castContext?.sessionManager?.currentCastSession)

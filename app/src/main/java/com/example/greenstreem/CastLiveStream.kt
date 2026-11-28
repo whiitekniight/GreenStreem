@@ -20,14 +20,21 @@ import java.util.Locale
 
 /** Our live casting adapter: existing extractor/decoder, Android AAC encoder, and our TS writer. */
 internal class CastLiveStream(private val media: CastSupport.Media, private val directory: File): AutoCloseable {
-    data class Segment(val number: Int,val file: File,val duration: Double)
+    data class Segment(val number: Int,val file: File,val duration: Double,val discontinuity: Boolean=false)
     @Volatile var failure: String?=null; private set
     @Volatile private var stopped=false
     private val segments=ArrayDeque<Segment>()
-    private val timestamps=TimestampAdjuster(0)
-    private val transportClocks=CastTransportClock()
+    private var timestamps=TimestampAdjuster(0)
+    private var transportClocks=CastTransportClock()
     private var reportedDecodeClock=false
+    @Volatile var reconnecting=false; private set
+    @Volatile var reconnectCount=0; private set
+    @Volatile var lastProgressMs=android.os.SystemClock.elapsedRealtime(); private set
+    private var lastSampleTimeUs=0L
+    private var nextDiscontinuity=false
+    private var segmentDiscontinuity=false
     private var sequence=0
+    private var discontinuitySequence=0
     private var segmentStart=-1L
     private var segmentFile: File?=null
     private var segmentOutput: OutputStream?=null
@@ -46,8 +53,8 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
     init { directory.mkdirs();worker.start() }
     fun ready()=synchronized(segments) { segments.size>=2 }
     fun playlist(): String=synchronized(segments) {
-        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:${kotlin.math.ceil(segments.maxOfOrNull { it.duration } ?: 12.0).toInt()}\n#EXT-X-MEDIA-SEQUENCE:${segments.firstOrNull()?.number ?: 0}\n"+
-            segments.joinToString("") { "#EXTINF:${String.format(Locale.US,"%.3f",it.duration)},\n${it.number}.ts\n" }
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:${kotlin.math.ceil(segments.maxOfOrNull { it.duration } ?: 12.0).toInt()}\n#EXT-X-MEDIA-SEQUENCE:${segments.firstOrNull()?.number ?: 0}\n#EXT-X-DISCONTINUITY-SEQUENCE:$discontinuitySequence\n"+
+            segments.joinToString("") { (if(it.discontinuity) "#EXT-X-DISCONTINUITY\n" else "")+"#EXTINF:${String.format(Locale.US,"%.3f",it.duration)},\n${it.number}.ts\n" }
     }
     fun segment(number: Int): ByteArray?=synchronized(segments) { segments.firstOrNull { it.number==number }?.file?.readBytes() }
     fun continuous(): InputStream=object: InputStream() {
@@ -71,15 +78,19 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
     private fun rotate(time: Long) {
         segmentOutput?.close()
         segmentFile?.let { file -> synchronized(segments) {
-            segments.add(Segment(sequence++,file,(time-segmentStart).coerceAtLeast(1)/1e6))
-            while(segments.size>8) segments.removeFirst().file.delete()
+            segments.add(Segment(sequence++,file,(time-segmentStart).coerceAtLeast(1)/1e6,segmentDiscontinuity))
+            while(segments.size>8) { val removed=segments.removeFirst();if(removed.discontinuity) discontinuitySequence++;removed.file.delete() }
         } }
+        segmentDiscontinuity=nextDiscontinuity;nextDiscontinuity=false
         segmentStart=time;segmentFile=File(directory,"$sequence.ts")
         segmentOutput=BufferedOutputStream(FileOutputStream(segmentFile!!))
         mux=CastTransportStream(segmentOutput!!).also { it.tables() }
     }
     private fun sample(format: Format,bytes: ByteArray,time: Long,flags: Int) {
         if(stopped)throw InterruptedIOException()
+        lastSampleTimeUs=maxOf(lastSampleTimeUs,time)
+        lastProgressMs=android.os.SystemClock.elapsedRealtime()
+        reconnecting=false
         when {
             format.sampleMimeType=="video/avc" -> {
                 val key=flags and C.BUFFER_FLAG_KEY_FRAME!=0
@@ -95,7 +106,12 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
             format.sampleMimeType?.startsWith("audio/")==true -> {
                 if(mux==null)return
                 val decoder=audio ?: CastAudioDecoder(format).also { audio=it }
-                while(!decoder.offer(bytes,time)) { drainAudio();Thread.sleep(2) }
+                val offeredAt=android.os.SystemClock.elapsedRealtime()
+                while(!decoder.offer(bytes,time)) {
+                    if(stopped) throw InterruptedIOException()
+                    if(android.os.SystemClock.elapsedRealtime()-offeredAt>5000) throw IOException("Audio decoder stalled")
+                    drainAudio();Thread.sleep(2)
+                }
                 drainAudio()
             }
         }
@@ -126,7 +142,9 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
                 }
             }
             converted.flip()
+            val encodingStarted=android.os.SystemClock.elapsedRealtime()
             while(converted.hasRemaining() && !stopped) {
+                if(android.os.SystemClock.elapsedRealtime()-encodingStarted>5000) throw IOException("Audio encoder stalled")
                 drainEncoder(codec)
                 val index=codec.dequeueInputBuffer(10000)
                 if(index>=0) {
@@ -175,32 +193,68 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
             pending=ByteArrayOutputStream().also { if(offset>0) it.write(bytes,bytes.size-offset,offset) }
         }
     }
+    private fun resetInput() {
+        runCatching { source.close() }
+        runCatching { audio?.close() };audio=null
+        runCatching { encoder?.stop() };runCatching { encoder?.release() };encoder=null
+        audioFrames=0;audioTrackId=null;videoFormat=null
+        // Drop only the unfinished segment. Published segments remain available to TVs.
+        runCatching { segmentOutput?.close() };segmentOutput=null
+        segmentFile?.delete();segmentFile=null;mux=null
+    }
     private fun produce() {
+        var retries=0
         try {
-            val length=source.open(DataSpec(android.net.Uri.parse(media.url)))
-            val reader=androidx.media3.common.DataReader { buffer,offset,count ->
-                val read=source.read(buffer,offset,count)
-                if(read>0)transportClocks.consume(buffer,offset,read)
-                read
-            }
-            val input=DefaultExtractorInput(reader,0,length)
-            val extractor=TsExtractor(TsExtractor.MODE_SINGLE_PMT,timestamps,DefaultTsPayloadReaderFactory())
-            try {
-                extractor.init(object: ExtractorOutput {
-                    override fun track(id: Int,type: Int): TrackOutput {
-                        if(type==C.TRACK_TYPE_VIDEO)return Track()
-                        if(type==C.TRACK_TYPE_AUDIO && (audioTrackId==null || audioTrackId==id)) { audioTrackId=id;return Track() }
-                        return DummyTrackOutput()
+            while(!stopped) {
+                try {
+                    timestamps=TimestampAdjuster(if(sequence==0) 0 else lastSampleTimeUs+100_000)
+                    transportClocks=CastTransportClock()
+                    val attemptStarted=android.os.SystemClock.elapsedRealtime()
+                    source.open(DataSpec(android.net.Uri.parse(media.url)))
+                    val reader=androidx.media3.common.DataReader { buffer,offset,count ->
+                        val read=source.read(buffer,offset,count)
+                        if(read>0) transportClocks.consume(buffer,offset,read)
+                        read
                     }
-                    override fun endTracks() {}
-                    override fun seekMap(seekMap: SeekMap) {}
-                })
-                val holder=PositionHolder()
-                while(!stopped && extractor.read(input,holder)!=Extractor.RESULT_END_OF_INPUT) { }
-                if(!stopped)failure="The live stream ended"
-            } finally { extractor.release() }
-        } catch(e: Exception) { if(!stopped) { failure=e.message ?: "Could not prepare live stream";android.util.Log.w("GreenStreemCast","Live compatibility stream failed: ${e.javaClass.simpleName}") } }
-        finally { runCatching { source.close() };runCatching { audio?.close() };runCatching { encoder?.stop() };runCatching { encoder?.release() };runCatching { segmentOutput?.close() } }
+                    // Live connections are sequential, even when a provider reports a finite window length.
+                    // Unknown length prevents the extractor seeking to the end to probe duration.
+                    val input=DefaultExtractorInput(reader,0,C.LENGTH_UNSET.toLong())
+                    val extractor=TsExtractor(TsExtractor.MODE_SINGLE_PMT,timestamps,DefaultTsPayloadReaderFactory())
+                    try {
+                        extractor.init(object: ExtractorOutput {
+                            override fun track(id: Int,type: Int): TrackOutput {
+                                if(type==C.TRACK_TYPE_VIDEO) return Track()
+                                if(type==C.TRACK_TYPE_AUDIO && (audioTrackId==null || audioTrackId==id)) { audioTrackId=id;return Track() }
+                                return DummyTrackOutput()
+                            }
+                            override fun endTracks() {}
+                            override fun seekMap(seekMap: SeekMap) {}
+                        })
+                        val holder=PositionHolder()
+                        while(!stopped && extractor.read(input,holder)!=Extractor.RESULT_END_OF_INPUT) {
+                            if(android.os.SystemClock.elapsedRealtime()-maxOf(lastProgressMs,attemptStarted)>25_000) throw IOException("Live stream stalled")
+                        }
+                        if(!stopped) throw EOFException("Live source disconnected")
+                    } finally { extractor.release() }
+                } catch(error: IOException) {
+                    if(stopped) break
+                    // Reopen the original provider address to renew expired redirect tokens.
+                    // A TV keeps the same relay URL; output timestamps and sequence stay forward.
+                    reconnecting=true;reconnectCount++;nextDiscontinuity=true
+                    android.util.Log.i("GreenStreemCast","Reconnecting live source ($reconnectCount)")
+                    resetInput()
+                    if(android.os.SystemClock.elapsedRealtime()-lastProgressMs<10_000) retries=0
+                    val waitMs=longArrayOf(500,1000,2000,4000,5000)[minOf(retries++,4)]
+                    val until=android.os.SystemClock.elapsedRealtime()+waitMs
+                    while(!stopped && android.os.SystemClock.elapsedRealtime()<until) Thread.sleep(100)
+                }
+            }
+        } catch(error: Exception) {
+            if(!stopped) {
+                failure=if(error is IllegalStateException) error.message ?: "This stream cannot be cast" else "The live relay could not continue. Stop casting to resume on this device."
+                android.util.Log.w("GreenStreemCast","Live compatibility stream failed: ${error.javaClass.simpleName}")
+            }
+        } finally { resetInput() }
     }
     override fun close() { stopped=true;runCatching { source.close() };worker.interrupt();worker.join(2000);directory.deleteRecursively() }
 }
