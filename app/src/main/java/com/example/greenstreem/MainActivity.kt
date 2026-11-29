@@ -786,6 +786,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if(currentVodResumeKey!=null)startVodResumeTicker()
         refreshRecordingMarkers()
         recordingMarkerHandler.removeCallbacks(recordingMarkerTick)
         recordingMarkerHandler.postDelayed(recordingMarkerTick,15000)
@@ -2360,6 +2361,7 @@ class MainActivity : FragmentActivity() {
         showMovieControls(focusControls = focusControls, showExtras = false)
         updateMovieProgress(target, duration ?: 0L)
         updatePlaybackSession()
+        if(currentVodResumeKey!=null)maybeShowNextEpisodePrompt()
     }
 
     private fun seekMovieFromRemote(
@@ -5787,6 +5789,8 @@ class MainActivity : FragmentActivity() {
                 } else {
                     ContentMode.MOVIES
                 }
+                if(currentMode==ContentMode.SERIES)restoreSeriesQueue(resumeKey,url)
+                else clearSeriesQueue()
                 startVodPlayback(url, title, resumeKey, getVodResumeMs(resumeKey))
                 true
             }
@@ -5899,6 +5903,7 @@ class MainActivity : FragmentActivity() {
             seriesReturnId = intent?.getIntExtra(EXTRA_SERIES_RETURN_ID, -1) ?: -1
             seriesReturnName = intent?.getStringExtra(EXTRA_SERIES_RETURN_NAME)
             seriesReturnCover = intent?.getStringExtra(EXTRA_SERIES_RETURN_COVER)
+            SeriesPlaybackQueue.save(this,SeriesPlaybackQueue(urls,titles,keys,seriesReturnId,seriesReturnName,seriesReturnCover))
         } else {
             clearSeriesQueue()
         }
@@ -5924,6 +5929,18 @@ class MainActivity : FragmentActivity() {
         tvProgramTimeRange.text = buildLibraryMetaLine(info.rating, info.releaseDate, null, info.genre)
         tvProgramDuration.text = ""
         updateLibraryPositionCount()
+    }
+
+    private fun restoreSeriesQueue(resumeKey:String,url:String) {
+        clearSeriesQueue()
+        val queue=SeriesPlaybackQueue.restore(this,resumeKey,url) ?: return
+        seriesEpisodeUrls=queue.urls
+        seriesEpisodeTitles=queue.titles
+        seriesEpisodeResumeKeys=queue.keys
+        seriesEpisodeIndex=queue.indexOf(resumeKey,url)
+        seriesReturnId=queue.seriesId
+        seriesReturnName=queue.seriesName
+        seriesReturnCover=queue.seriesCover
     }
 
     private fun clearSeriesQueue() {

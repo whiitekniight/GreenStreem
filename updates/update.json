@@ -1,6 +1,6 @@
 {
-  "versionCode": 111,
-  "versionName": "1.9.75",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/662783c0d2d4c48a5f06e9d54d5b435deafcb972/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Adds temporary live pause and rewind for up to 30 minutes inside GreenStreem, with Resume, Go Live, touch controls and remote Play/Pause. Keep the device on and connected. Changing channels or ending the session clears the paused video; available storage and stream compatibility may shorten or disable buffering. Nothing is saved to Recordings or your NAS. Casting pause depends on your TV. Also improves playing-channel highlighting, series loading and playback retry. Recorder preview 0.2.1 remains current."
+  "versionCode": 112,
+  "versionName": "1.9.76",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/20df10d9a1626de9e3ee57c446eae4e824233cd7/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Fixes the missing next-episode Start Now prompt after reopening a series episode, including when you skip credits. Restores the episode list with the video and checks again after seeking. The prompt still appears in the final 10 seconds. Existing saved catalogs are recovered automatically; if an older session has no saved episode list, select that episode once from its series list. Includes the live pause and rewind features from 1.9.75. Recorder preview 0.2.1 remains current."
 }
