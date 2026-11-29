@@ -71,6 +71,8 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,6 +162,89 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var db: AppDatabase
     private var currentChannel: Channel? = null
+    private var vodBufferStartedAtMs = 0L
+    private var vodFailureDialog: AlertDialog? = null
+    private var livePauseJob: Job? = null
+    private var usingLivePause = false
+    private var playbackSession: android.media.session.MediaSession? = null
+
+    private fun setupPlaybackSession() {
+        playbackSession=android.media.session.MediaSession(this,"GreenStreem").apply {
+            setFlags(android.media.session.MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or android.media.session.MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
+            setCallback(object: android.media.session.MediaSession.Callback() {
+                override fun onPlay() { if(player?.playWhenReady==false)toggleMoviePlayPause() }
+                override fun onPause() { if(player?.playWhenReady==true)toggleMoviePlayPause() }
+                override fun onRewind() { if(usingLivePause || currentVodResumeKey!=null)seekMovieBy(-30_000L,false) }
+                override fun onFastForward() { if(usingLivePause || currentVodResumeKey!=null)seekMovieBy(30_000L,false) }
+                override fun onSeekTo(pos: Long) { player?.let { seekMovieBy(pos-it.currentPosition,false) } }
+            },Handler(Looper.getMainLooper()))
+        }
+        updatePlaybackSession()
+    }
+
+    private fun updatePlaybackSession() {
+        val session=playbackSession ?: return
+        val current=player ?: return
+        val active=current.currentMediaItem!=null && current.playbackState!=Player.STATE_IDLE && !tvCasting.isCasting
+        session.isActive=active
+        if(!active)return
+        val state=when {
+            current.playbackState==Player.STATE_BUFFERING -> android.media.session.PlaybackState.STATE_BUFFERING
+            current.isPlaying -> android.media.session.PlaybackState.STATE_PLAYING
+            else -> android.media.session.PlaybackState.STATE_PAUSED
+        }
+        val actions=android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE or android.media.session.PlaybackState.ACTION_PLAY_PAUSE or
+            android.media.session.PlaybackState.ACTION_REWIND or android.media.session.PlaybackState.ACTION_FAST_FORWARD or android.media.session.PlaybackState.ACTION_SEEK_TO
+        session.setPlaybackState(android.media.session.PlaybackState.Builder().setActions(actions)
+            .setState(state,current.currentPosition,if(current.isPlaying)1f else 0f).build())
+        session.setMetadata(android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE,currentVodTitle ?: currentChannel?.name ?: "GreenStreem").build())
+    }
+
+    private fun showLivePausePreparing(show: Boolean) {
+        listOf(playerView,previewPlayerView).forEach { view ->
+            view.findViewById<View>(androidx.media3.ui.R.id.exo_buffering)?.visibility=if(show)View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun prepareLiveWithPause(url: String, title: String) {
+        livePauseJob?.cancel()
+        usingLivePause=false
+        val enabled=getSharedPreferences("iptv_prefs",MODE_PRIVATE).getBoolean("live_pause_30_minutes",true)
+        if(!enabled || tvCasting.isCasting) {
+            showLivePausePreparing(false)
+            LivePauseService.stop(this)
+            player?.setMediaItem(createLiveMediaItem(url));player?.prepare();player?.play();return
+        }
+        player?.stop()
+        showLivePausePreparing(true)
+        try {
+            LivePauseService.begin(this,url,title,IPTV_PLAYER_HEADERS+("User-Agent" to IPTV_PLAYER_USER_AGENT))
+        } catch (_: Exception) {
+            showLivePausePreparing(false)
+            LivePauseService.stop(this)
+            player?.setMediaItem(createLiveMediaItem(url));player?.prepare();player?.play()
+            Toast.makeText(this,"Live pause unavailable. Playing directly.",Toast.LENGTH_LONG).show()
+            return
+        }
+        livePauseJob=lifecycleScope.launch {
+            val deadline=System.currentTimeMillis()+25_000L
+            while(currentLivePlaybackUrl==url && System.currentTimeMillis()<deadline && LivePauseService.readyUrl(url)==null && LivePauseService.problem(url)==null) delay(150)
+            if(currentLivePlaybackUrl!=url)return@launch
+            showLivePausePreparing(false)
+            val local=LivePauseService.readyUrl(url)
+            usingLivePause=local!=null
+            if(local==null) {
+                LivePauseService.stop(this@MainActivity)
+                Toast.makeText(this@MainActivity,"30-minute pause unavailable for this channel. Playing directly.",Toast.LENGTH_LONG).show()
+            }
+            player?.setMediaItem(createLiveMediaItem(local ?: url));player?.prepare()
+            val paused=LivePauseService.pausedAtSeconds
+            if(paused!=null && usingLivePause) {
+                player?.seekTo(((paused-LivePauseService.buffer!!.earliestSeconds())*1000).toLong().coerceAtLeast(0L))
+                player?.pause()
+            } else player?.play()
+        }
+    }
     private var currentAspectRatioMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
     private var currentDisplayModeId = "full"
     private var previousChannel: Channel? = null
@@ -304,9 +389,10 @@ class MainActivity : FragmentActivity() {
     private var currentVodUrl: String? = null
     private val tvCasting: TvCastingController by lazy { TvCastingController(this) { active ->
         updateCastingNotice(active)
+        if(active) { playbackSession?.isActive=false;livePauseJob?.cancel();usingLivePause=false;LivePauseService.stop(this) }
         if(!active && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-            if(player?.playbackState==androidx.media3.common.Player.STATE_IDLE) player?.prepare()
-            player?.play()
+            if(currentVodResumeKey==null && currentLivePlaybackUrl!=null) prepareLiveWithPause(currentLivePlaybackUrl!!,currentChannel?.name.orEmpty())
+            else { if(player?.playbackState==androidx.media3.common.Player.STATE_IDLE) player?.prepare();player?.play() }
         }
     } }
     private fun updateCastingNotice(active: Boolean) {
@@ -626,6 +712,7 @@ class MainActivity : FragmentActivity() {
         })
 
         initializePlayer()
+        setupPlaybackSession()
         startLivePlaybackWatchdog()
         PlayBillingManager.start(this)
         setupMovieControls()
@@ -674,7 +761,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if(!tvCasting.isCasting) player?.play()
+        if(!tvCasting.isCasting && LivePauseService.pausedAtSeconds==null) player?.play()
     }
 
     override fun onPause() {
@@ -709,6 +796,9 @@ class MainActivity : FragmentActivity() {
         val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
 
         val groupsChanged = prefs.getBoolean(KEY_GROUPS_CHANGED, false)
+        if(usingLivePause && !prefs.getBoolean("live_pause_30_minutes",true)) {
+            currentLivePlaybackUrl?.let { prepareLiveWithPause(it,currentChannel?.name.orEmpty()) }
+        }
         if (groupsChanged) {
             prefs.edit().putBoolean(KEY_GROUPS_CHANGED, false).apply()
             fetchCategories(autoSelectFirst = false, shouldScrollToActive = true)
@@ -752,6 +842,11 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (suppressExitOnUserLeaveHint || isChangingConfigurations) return
+        if(usingLivePause) {
+            LivePauseService.pausedAtSeconds=(LivePauseService.buffer?.earliestSeconds() ?: 0.0)+(player?.currentPosition ?: 0L)/1000.0
+            player?.pause()
+            return
+        }
         player?.pause()
         finishAndRemoveTask()
     }
@@ -1788,6 +1883,8 @@ class MainActivity : FragmentActivity() {
             applyDisplayModeToViews()
             player?.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    updatePlaybackSession()
+                    vodBufferStartedAtMs = if (currentVodResumeKey != null && playbackState == Player.STATE_BUFFERING) System.currentTimeMillis() else 0L
                     updateCloudPlaybackActivity()
                     updateKeepScreenAwake()
                     if (playbackState == Player.STATE_READY && currentVodResumeKey == null && currentChannel != null) {
@@ -1804,6 +1901,7 @@ class MainActivity : FragmentActivity() {
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updatePlaybackSession()
                     updateCloudPlaybackActivity()
                     updateKeepScreenAwake()
                     if (movieControlsBar.visibility == View.VISIBLE) refreshMovieControls()
@@ -1813,6 +1911,8 @@ class MainActivity : FragmentActivity() {
                     Log.w(TAG, "player error code=${error.errorCodeName}", error)
                     if (currentVodResumeKey == null && currentChannel != null) {
                         recoverLivePlayback("player error ${error.errorCodeName}")
+                    } else if (currentVodResumeKey != null) {
+                        showVodPlaybackFailure()
                     }
                 }
 
@@ -1931,6 +2031,11 @@ class MainActivity : FragmentActivity() {
             hideMovieControls()
             launchInternalActivity(Intent(this, PlaybackSettingsActivity::class.java))
         }
+        findViewById<View>(R.id.btnLiveGoLive)?.setOnClickListener {
+            LivePauseService.pausedAtSeconds=null
+            player?.seekToDefaultPosition();player?.play();hideMovieControls()
+        }
+        findViewById<View>(R.id.btnLiveRewind)?.setOnClickListener { seekMovieBy(-30_000L,false) }
     }
 
     private fun setupPhoneMovieTouchControls() {
@@ -1956,11 +2061,8 @@ class MainActivity : FragmentActivity() {
 
     private fun handlePhoneMovieTap(): Boolean {
         if (!isTouchscreenPhone()) return false
-        if (currentState != UiState.FULL_SCREEN ||
-            (currentMode == ContentMode.LIVE_TV && currentVodResumeKey == null)
-        ) {
-            return false
-        }
+        if (currentState != UiState.FULL_SCREEN) return false
+        if(currentVodResumeKey==null && currentChannel!=null)return showMovieControls(focusControls=false,showExtras=true)
         if (movieControlsBar.visibility == View.VISIBLE && movieControlsButtons.visibility != View.VISIBLE) {
             toggleMoviePlayPause()
         } else {
@@ -2196,10 +2298,13 @@ class MainActivity : FragmentActivity() {
     private fun refreshMovieControls() {
         val currentPlayer = player
         tvMovieControlsTitle.text = currentVodTitle ?: currentChannel?.name ?: "Playback"
-        btnMoviePlayPause.text = if (currentPlayer?.isPlaying == true) "Pause" else "Play"
+        btnMoviePlayPause.text = if (currentPlayer?.playWhenReady == true) "Pause" else "Resume"
+        btnMoviePlayPause.isEnabled=usingLivePause || livePauseJob?.isActive!=true
         val position = currentPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val duration = currentPlayer?.duration?.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
         updateMovieProgress(position, duration)
+        findViewById<View>(R.id.btnLiveGoLive)?.visibility=if(usingLivePause && currentVodResumeKey==null)View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnLiveRewind)?.visibility=if(usingLivePause && currentVodResumeKey==null)View.VISIBLE else View.GONE
     }
 
     private fun updateMovieProgress(position: Long, duration: Long) {
@@ -2222,15 +2327,26 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun toggleMoviePlayPause() {
+        if(livePauseJob?.isActive==true && !usingLivePause)return
         val currentPlayer = player ?: return
-        if (currentPlayer.isPlaying) {
+        if (currentPlayer.playWhenReady) {
             currentPlayer.pause()
+            if(usingLivePause) {
+                LivePauseService.pausedAtSeconds=(LivePauseService.buffer?.earliestSeconds() ?: 0.0)+currentPlayer.currentPosition/1000.0
+                val prefs=getSharedPreferences("iptv_prefs",MODE_PRIVATE)
+                if(!prefs.getBoolean("live_pause_help_seen",false)) {
+                    prefs.edit().putBoolean("live_pause_help_seen",true).apply()
+                    AlertDialog.Builder(this).setTitle("About live pause").setMessage(LivePauseService.HELP).setPositiveButton("Got it",null).show()
+                }
+            }
             showMovieControls(focusControls = false)
         } else {
+            LivePauseService.pausedAtSeconds=null
             if(currentPlayer.playbackState==Player.STATE_IDLE && currentLivePlaybackUrl!=null) currentPlayer.prepare()
             currentPlayer.play()
             hideMovieControls()
         }
+        updatePlaybackSession()
     }
 
     private fun seekMovieBy(deltaMs: Long, focusControls: Boolean = false) {
@@ -2240,8 +2356,10 @@ class MainActivity : FragmentActivity() {
             if (duration != null) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
         }
         currentPlayer.seekTo(target)
+        if(usingLivePause && !currentPlayer.playWhenReady)LivePauseService.pausedAtSeconds=(LivePauseService.buffer?.earliestSeconds() ?: 0.0)+target/1000.0
         showMovieControls(focusControls = focusControls, showExtras = false)
         updateMovieProgress(target, duration ?: 0L)
+        updatePlaybackSession()
     }
 
     private fun seekMovieFromRemote(
@@ -2253,7 +2371,7 @@ class MainActivity : FragmentActivity() {
         // library paths may not yet have a resume key. Block only genuine live
         // playback; either library mode or an active VOD key is seekable.
         if (currentState != UiState.FULL_SCREEN ||
-            (currentMode == ContentMode.LIVE_TV && currentVodResumeKey == null)
+            (currentMode == ContentMode.LIVE_TV && currentVodResumeKey == null && !usingLivePause)
         ) {
             return false
         }
@@ -2487,6 +2605,7 @@ class MainActivity : FragmentActivity() {
         val currentPlayer = player ?: return
         currentLivePlaybackUrl ?: return
         if (currentVodResumeKey != null || currentChannel == null) return
+        if (!currentPlayer.playWhenReady) return // An intentional pause is not a stalled stream.
         if (currentPlayer.playbackState == Player.STATE_IDLE) return
         if (currentPlayer.playbackState == Player.STATE_ENDED) {
             recoverLivePlayback("watchdog ended")
@@ -5463,8 +5582,7 @@ class MainActivity : FragmentActivity() {
         resetLivePlaybackWatchdog()
         try {
             resetAudioSelectionForNewMedia()
-            player?.setMediaItem(createLiveMediaItem(url))
-            player?.prepare(); player?.play()
+            prepareLiveWithPause(url,title)
             targetState?.let { updateUiState(it) }
         } catch (e: Exception) { e.printStackTrace() }
     }
@@ -5497,8 +5615,7 @@ class MainActivity : FragmentActivity() {
             } == true) {
                 player?.pause()
             } else {
-                player?.prepare()
-                player?.play()
+                prepareLiveWithPause(uniqueUrls.first(),title)
             }
             targetState?.let { updateUiState(it) }
         } catch (e: Exception) {
@@ -5532,6 +5649,11 @@ class MainActivity : FragmentActivity() {
         resumeKey: String,
         startPositionMs: Long
     ) {
+        livePauseJob?.cancel();usingLivePause=false;LivePauseService.stop(this)
+        showLivePausePreparing(false)
+        vodFailureDialog?.dismiss()
+        vodFailureDialog = null
+        vodBufferStartedAtMs = 0L
         saveVodResumeProgress()
         nextEpisodePromptShownForKey = null
         hideNextEpisodePrompt()
@@ -5562,8 +5684,28 @@ class MainActivity : FragmentActivity() {
             startVodResumeTicker()
             updateUiState(UiState.FULL_SCREEN)
         } catch (e: Exception) {
-            e.printStackTrace()
+            showVodPlaybackFailure()
         }
+    }
+
+    private fun showVodPlaybackFailure() {
+        if (isFinishing || isDestroyed || vodFailureDialog?.isShowing == true) return
+        val key = currentVodResumeKey ?: return
+        val url = currentVodUrl ?: return
+        val title = currentVodTitle.orEmpty()
+        val position = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        vodBufferStartedAtMs = 0L
+        saveVodResumeProgress()
+        player?.stop()
+        val series = key.startsWith("series_")
+        vodFailureDialog = AlertDialog.Builder(this)
+            .setTitle("Unable to play ${if (series) "episode" else "movie"}")
+            .setMessage("The stream could not load from your provider. Check your connection and try again, or choose another title.")
+            .setPositiveButton("Retry") { _, _ -> startVodPlayback(url, title, key, position) }
+            .setNegativeButton(if (series) "Episodes" else "Back") { _, _ ->
+                if (series) returnToSeriesEpisodeList() else onBackPressedDispatcher.onBackPressed()
+            }
+            .create().also { it.show() }
     }
 
     private fun startVodResumeTicker() {
@@ -5571,6 +5713,9 @@ class MainActivity : FragmentActivity() {
         vodResumeRunnable = object : Runnable {
             override fun run() {
                 if (currentVodResumeKey != null) {
+                    if (vodBufferStartedAtMs > 0L && System.currentTimeMillis() - vodBufferStartedAtMs >= 30_000L) {
+                        showVodPlaybackFailure()
+                    }
                     maybeShowNextEpisodePrompt()
                     saveVodResumeProgress()
                     vodResumeHandler.postDelayed(this, VOD_RESUME_TICK_MS)
@@ -6065,6 +6210,13 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if(!tvCasting.isCasting && (currentChannel!=null || currentVodResumeKey!=null)) {
+            when(keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if(event?.repeatCount==0)toggleMoviePlayPause();return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { if(player?.playWhenReady==true)toggleMoviePlayPause();return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { if(player?.playWhenReady==false)toggleMoviePlayPause();return true }
+            }
+        }
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_REWIND -> {
                 if (seekMovieFromRemote(-30_000L, allowWhenControlsVisible = true)) return true
@@ -7679,8 +7831,7 @@ class MainActivity : FragmentActivity() {
             id
         )
         resetLivePlaybackWatchdog()
-        player?.setMediaItem(createLiveMediaItem(url))
-        player?.prepare(); player?.play()
+        prepareLiveWithPause(url,currentChannel?.name.orEmpty())
         updateUiState(UiState.FULL_SCREEN)
     }
 
@@ -7802,6 +7953,12 @@ class MainActivity : FragmentActivity() {
         return MediaItem.Builder()
             .setUri(url)
             .also { builder -> mimeType?.let { builder.setMimeType(it) } }
+            .also { builder ->
+                if(usingLivePause && Uri.parse(url).host=="127.0.0.1") {
+                    builder.setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
+                        .setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+                }
+            }
             .build()
     }
 
@@ -7849,6 +8006,16 @@ class MainActivity : FragmentActivity() {
     private fun recoverLivePlayback(reason: String): Boolean {
         val liveUrl = currentLivePlaybackUrl ?: return false
         val currentPlayer = player ?: return false
+        if(usingLivePause && LivePauseService.readyUrl(liveUrl)!=null && LivePauseService.buffer?.failure==null) {
+            val shouldPlay=currentPlayer.playWhenReady
+            if(reason.contains("BEHIND_LIVE_WINDOW") || reason.contains("BAD_HTTP_STATUS")) {
+                currentPlayer.seekTo(0L)
+                Toast.makeText(this,"The oldest paused video has expired. Resuming from the available buffer.",Toast.LENGTH_LONG).show()
+            }
+            currentPlayer.prepare();currentPlayer.playWhenReady=shouldPlay
+            return true
+        }
+        if(usingLivePause) { usingLivePause=false;LivePauseService.stop(this) }
         lastLivePlaybackReconnectAtMs = System.currentTimeMillis()
         resetLivePlaybackWatchdog()
         if (reason.contains("BAD_HTTP_STATUS", ignoreCase = true) || reason.contains("509")) {
@@ -8475,6 +8642,10 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        playbackSession?.release();playbackSession=null
+        livePauseJob?.cancel()
+        vodFailureDialog?.dismiss()
+        if(isFinishing)LivePauseService.stop(this)
         castButtonHandler.removeCallbacks(hideCastButton)
         CloudBackupManager.setPlaybackActive(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

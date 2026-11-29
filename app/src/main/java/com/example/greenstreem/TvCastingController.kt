@@ -303,6 +303,10 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         controls?.dismiss()
         val root=column()
         button(root,"Play / pause") { command("toggle") }
+        if(activeLive)root.addView(TextView(activity).apply {
+            text="Live pause while casting depends on your TV. The 30-minute device buffer applies to playback inside GreenStreem. Changing channels clears the paused position."
+            setTextColor(Color.LTGRAY);setPadding(0,8,0,16)
+        })
         if(!activeLive) {
             val row=LinearLayout(activity).apply { orientation=LinearLayout.HORIZONTAL }
             listOf("−30 seconds" to -30_000L,"+30 seconds" to 30_000L).forEach { (label,delta) -> row.addView(Button(activity).apply {

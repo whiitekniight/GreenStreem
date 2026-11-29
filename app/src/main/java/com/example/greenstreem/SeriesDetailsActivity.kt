@@ -21,17 +21,23 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.net.URL
-import java.net.URLConnection
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 class SeriesDetailsActivity : AppCompatActivity() {
 
@@ -48,6 +54,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
     private var allEpisodes: Map<String, List<XtreamEpisode>> = emptyMap()
     private var currentSeason: SeasonRow? = null
     private val gson = Gson()
+    private var loadJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +66,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvSeriesStatus)
         rvSeasons = findViewById(R.id.rvSeasons)
         rvEpisodes = findViewById(R.id.rvEpisodes)
+        tvStatus.setOnClickListener { if (loadJob?.isActive != true) fetchSeriesInfo() }
 
         seriesId = intent.getIntExtra("series_id", -1)
         val name = intent.getStringExtra("series_name")
@@ -77,64 +85,51 @@ class SeriesDetailsActivity : AppCompatActivity() {
     }
 
     private fun fetchSeriesInfo() {
-        if (seriesId < 0) {
-            showCachedFallbackEpisodesIfAvailable()
-            lifecycleScope.launch {
-                showSeriesStatus("Loading episodes from playlist...")
-                val fallbackEpisodes = withContext(Dispatchers.IO) { loadSeriesEpisodesFromM3u(seriesName) }
-                tvPlot.text = "M3U series"
-                allEpisodes = fallbackEpisodes
-                if (fallbackEpisodes.isNotEmpty()) {
-                    saveFallbackEpisodesToCache(fallbackEpisodes)
+        loadJob?.cancel()
+        // Activities can be restored after Android has discarded the manager.
+        if (XtreamManager.getService() == null) XtreamManager.initFromPrefs(this)
+        showCachedFallbackEpisodesIfAvailable()
+        loadJob = lifecycleScope.launch {
+            showSeriesStatus(if (allEpisodes.isEmpty()) "Loading episodes..." else "Refreshing episodes...")
+            try {
+                val body = if (seriesId >= 0) withTimeoutOrNull(20_000L) { requestSeriesInfo() } else null
+                val data = withContext(Dispatchers.Default) { body?.let { parseSeriesInfo(it) } }
+                var episodes = data?.episodes.orEmpty().filterValues { it.isNotEmpty() }
+                if (episodes.isEmpty()) {
+                    showSeriesStatus("Loading episodes from playlist...")
+                    episodes = withContext(Dispatchers.IO) { loadSeriesEpisodesFromM3u(seriesName) }
                 }
-                if (showSeriesEpisodes(emptyList(), allEpisodes)) {
+                tvPlot.text = data?.info?.plot?.takeIf { it.isNotBlank() } ?: "No description available"
+                if (episodes.isNotEmpty()) {
+                    allEpisodes = episodes
+                    saveFallbackEpisodesToCache(episodes)
+                    showSeriesEpisodes(data?.seasons.orEmpty(), episodes)
                     hideSeriesStatus()
                 } else {
-                    showSeriesStatus("No episodes found")
-                    Toast.makeText(this@SeriesDetailsActivity, "No episodes found for this series", Toast.LENGTH_SHORT).show()
+                    showSeriesStatus(if (allEpisodes.isNotEmpty()) "Showing saved episodes. Select to retry." else "Unable to load episodes. Select to retry.")
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showSeriesStatus("Unable to load episodes. Select to retry.")
             }
-            return
         }
-        val service = XtreamManager.getService() ?: return
-        showCachedFallbackEpisodesIfAvailable()
-        service.getSeriesInfoRaw(XtreamManager.username, XtreamManager.password, seriesId)
-            .enqueue(object : Callback<JsonObject> {
-                override fun onResponse(call: Call<JsonObject>, response: Response<JsonObject>) {
-                    if (response.isSuccessful) {
-                        val body = response.body()
-                        lifecycleScope.launch {
-                            val data = withContext(Dispatchers.Default) {
-                                body?.let { parseSeriesInfo(it) }
-                            }
-                            val parsedEpisodes = data?.episodes.orEmpty().filterValues { it.isNotEmpty() }
-                            val fallbackEpisodes = if (parsedEpisodes.isEmpty()) {
-                                showSeriesStatus("Loading episodes from playlist...")
-                                withContext(Dispatchers.IO) { loadSeriesEpisodesFromM3u(seriesName) }
-                            } else {
-                                emptyMap()
-                            }
-                            tvPlot.text = data?.info?.plot ?: "No description available"
-                            allEpisodes = if (parsedEpisodes.isNotEmpty()) parsedEpisodes else fallbackEpisodes
-                            if (parsedEpisodes.isEmpty() && fallbackEpisodes.isNotEmpty()) {
-                                saveFallbackEpisodesToCache(fallbackEpisodes)
-                            }
+    }
 
-                            if (showSeriesEpisodes(data?.seasons.orEmpty(), allEpisodes)) {
-                                hideSeriesStatus()
-                            } else {
-                                showSeriesStatus("No episodes found")
-                                Toast.makeText(this@SeriesDetailsActivity, "No episodes found for this series", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
-                override fun onFailure(call: Call<JsonObject>, t: Throwable) {
-                    if (allEpisodes.isEmpty()) {
-                        showSeriesStatus("Unable to load episodes")
-                    }
-                }
-            })
+    private suspend fun requestSeriesInfo(): JsonObject? = suspendCancellableCoroutine { continuation ->
+        val service = XtreamManager.getService()
+        if (service == null) { continuation.resume(null); return@suspendCancellableCoroutine }
+        val call = service.getSeriesInfoRaw(XtreamManager.username, XtreamManager.password, seriesId)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback<JsonObject> {
+            override fun onResponse(call: Call<JsonObject>, response: Response<JsonObject>) {
+                if (continuation.isActive) continuation.resume(if (response.isSuccessful) response.body() else null)
+                response.errorBody()?.close()
+            }
+            override fun onFailure(call: Call<JsonObject>, t: Throwable) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        })
     }
 
     private fun showCachedFallbackEpisodesIfAvailable() {
@@ -165,6 +160,10 @@ class SeriesDetailsActivity : AppCompatActivity() {
     private fun showSeriesStatus(message: String) {
         tvStatus.text = message
         tvStatus.visibility = View.VISIBLE
+        val retry = message.contains("retry", ignoreCase = true)
+        tvStatus.isFocusable = retry
+        tvStatus.isClickable = retry
+        tvStatus.setBackgroundResource(if (retry) R.drawable.selector_button_bg else 0)
     }
 
     private fun hideSeriesStatus() {
@@ -176,7 +175,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
             seasons = parseSeasons(root.get("seasons")),
             episodes = parseEpisodes(root.get("episodes")),
             info = root.get("info")?.takeIf { it.isJsonObject }?.let {
-                gson.fromJson(it, XtreamSeriesDetailsInfo::class.java)
+                runCatching { gson.fromJson(it, XtreamSeriesDetailsInfo::class.java) }.getOrNull()
             }
         )
     }
@@ -278,10 +277,12 @@ class SeriesDetailsActivity : AppCompatActivity() {
         val playlistUrl = seriesFallbackM3uUrl()
         if (showName.isBlank() || playlistUrl.isBlank()) return emptyMap()
         return runCatching {
-            URL(playlistUrl).openConnection().applyPlaylistTimeouts().getInputStream().use { stream ->
+            playlistClient.newCall(Request.Builder().url(playlistUrl).build()).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyMap<String, List<XtreamEpisode>>()
                 val target = normalizeSeriesTitle(showName)
                 val grouped = linkedMapOf<String, MutableList<XtreamEpisode>>()
-                val reader = BufferedReader(InputStreamReader(stream))
+                val reader = response.body?.charStream()?.buffered()
+                    ?: return@use emptyMap<String, List<XtreamEpisode>>()
                 var pendingName: String? = null
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -311,12 +312,6 @@ class SeriesDetailsActivity : AppCompatActivity() {
         }.getOrDefault(emptyMap())
     }
 
-    private fun URLConnection.applyPlaylistTimeouts(): URLConnection {
-        connectTimeout = PLAYLIST_CONNECT_TIMEOUT_MS
-        readTimeout = PLAYLIST_READ_TIMEOUT_MS
-        return this
-    }
-
     private fun loadFallbackEpisodesFromCache(): Map<String, List<XtreamEpisode>> {
         val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
         val key = fallbackCacheKey()
@@ -342,7 +337,8 @@ class SeriesDetailsActivity : AppCompatActivity() {
 
     private fun fallbackCacheKey(): String {
         val titleKey = normalizeSeriesTitle(seriesName).take(80)
-        return "series_fallback_${seriesId}_$titleKey"
+        val provider = "${XtreamManager.baseUrl}|${XtreamManager.username}|${seriesFallbackM3uUrl()}".hashCode()
+        return "series_fallback_${provider}_${seriesId}_$titleKey"
     }
 
     private fun xtreamM3uUrl(): String {
@@ -443,7 +439,8 @@ class SeriesDetailsActivity : AppCompatActivity() {
         names.forEach { name ->
             val value = obj.get(name) ?: return@forEach
             if (value.isJsonNull) return@forEach
-            return runCatching { value.asString }.getOrDefault("").trim()
+            val text = runCatching { value.asString }.getOrDefault("").trim()
+            if (text.isNotBlank()) return text
         }
         return ""
     }
@@ -686,8 +683,11 @@ class SeriesDetailsActivity : AppCompatActivity() {
         private const val EXTRA_SERIES_RETURN_NAME = "series_return_name"
         private const val EXTRA_SERIES_RETURN_COVER = "series_return_cover"
         private const val FALLBACK_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
-        private const val PLAYLIST_CONNECT_TIMEOUT_MS = 10_000
-        private const val PLAYLIST_READ_TIMEOUT_MS = 45_000
+        private val playlistClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
         private const val KEY_PLAYLIST_TYPE = "playlist_type"
         private const val PLAYLIST_TYPE_XTREAM = "xtream"
         private const val PLAYLIST_TYPE_M3U = "m3u"

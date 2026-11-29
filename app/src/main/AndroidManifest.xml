@@ -19,6 +19,7 @@
         android:required="false" />
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -38,6 +39,7 @@
         <service android:name=".RecordingService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".RecordingShareService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".CastMediaRelayService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <service android:name=".LivePauseService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="com.example.greenstreem.GreenStreemCastOptions" />
         <activity android:name=".SharedRecordingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <receiver android:name=".RecordingAlarm" android:exported="false">

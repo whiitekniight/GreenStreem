@@ -1,6 +1,6 @@
 {
-  "versionCode": 110,
-  "versionName": "1.9.74",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/2d1813552a7666d072e5dd792615947757ed111b/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Fixes recording replay menus and live casting freezes, including recovery from dropped streams and expired redirect links. Adds a roomier recordings screen, movie controls above Android navigation, and phone/tablet rotation while TVs remain landscape. Update Windows or Linux Recorder to preview 0.2.1 from greenstreemlabs.com for improved recording to writable network folders. Existing connections and schedules are retained. Keep the recorder computer running; this device can be off after confirmation."
+  "versionCode": 111,
+  "versionName": "1.9.75",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/662783c0d2d4c48a5f06e9d54d5b435deafcb972/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Adds temporary live pause and rewind for up to 30 minutes inside GreenStreem, with Resume, Go Live, touch controls and remote Play/Pause. Keep the device on and connected. Changing channels or ending the session clears the paused video; available storage and stream compatibility may shorten or disable buffering. Nothing is saved to Recordings or your NAS. Casting pause depends on your TV. Also improves playing-channel highlighting, series loading and playback retry. Recorder preview 0.2.1 remains current."
 }

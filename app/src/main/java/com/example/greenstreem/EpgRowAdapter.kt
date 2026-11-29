@@ -315,6 +315,8 @@ class EpgRowAdapter(
         val channel = channels[position]
         holder.ivNowPlayingIndicator.visibility =
             if (channel.id == currentPlayingChannelId) View.VISIBLE else View.GONE
+        updateChannelFocusStyle(holder, position)
+        holder.container.children.forEach { applyProgramFocusStyle(it, it.isFocused) }
     }
 
     private fun updateCatchupIndicator(holder: VH, channel: Channel) {
@@ -329,12 +331,15 @@ class EpgRowAdapter(
 
     private fun applyChannelFocusStyle(holder: VH, focused: Boolean) {
         val accent = AppearanceTheme.accentColor(holder.itemView.context)
-        holder.tvName.setTextColor(if (focused) accent else Color.WHITE)
+        val playing = holder.boundChannelId != null && holder.boundChannelId == currentPlayingChannelId
+        holder.tvName.setTextColor(if (focused || playing) accent else Color.WHITE)
         holder.tvName.ellipsize = if (focused) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
         holder.tvName.marqueeRepeatLimit = if (focused) -1 else 0
         holder.tvName.isSelected = focused
         holder.itemView.isSelected = focused
-        holder.channelInfo.background = null
+        holder.channelInfo.background = if (playing) GradientDrawable().apply {
+            setColor(Color.argb(60, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        } else null
 
         val pad = if (focused) holder.itemView.context.dp(2) else 0
         holder.ivLogo.setPadding(pad, pad, pad, pad)
@@ -497,9 +502,10 @@ class EpgRowAdapter(
         view.scaleX = 1f
         view.scaleY = if (view.isFocused) 1.04f else 1f
         view.elevation = if (view.isFocused) 6f else 0f
-        applyProgramFocusStyle(view, false)
         val tvTitle = view.findViewById<TextView>(R.id.tvProgramTitle)
         view.tag=title to listing
+        view.setTag(R.id.ivNowPlayingIndicator, channel.id)
+        applyProgramFocusStyle(view, view.isFocused)
         bindRecordingMarker(view,tvTitle,title,channel,listing)
         tvTitle.setTextColor(Color.WHITE)
         tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL)
@@ -548,8 +554,13 @@ class EpgRowAdapter(
 
     private fun applyProgramFocusStyle(view: View, focused: Boolean) {
         val shouldHighlight = focused || view.isFocused
+        val listing = (view.tag as? Pair<*, *>)?.second as? XtreamEpgListing
+        val now = System.currentTimeMillis() / 1000L
+        val playing = view.getTag(R.id.ivNowPlayingIndicator) == currentPlayingChannelId &&
+            currentPlayingChannelId != null &&
+            (listing == null || now >= listing.startTimestamp && now < listing.stopTimestamp)
         view.isSelected = shouldHighlight
-        if (!shouldHighlight) {
+        if (!shouldHighlight && !playing) {
             view.background = AppearanceTheme.epgProgramBackground(view.context)
             return
         }
@@ -557,8 +568,8 @@ class EpgRowAdapter(
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = view.context.dp(4).toFloat()
-            setColor(Color.argb(115, Color.red(accent), Color.green(accent), Color.blue(accent)))
-            setStroke(view.context.dp(1), Color.argb(210, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setColor(Color.argb(if (playing) 90 else 0, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setStroke(view.context.dp(if (shouldHighlight) 2 else 1), if (shouldHighlight) accent else Color.TRANSPARENT)
         }
     }
 

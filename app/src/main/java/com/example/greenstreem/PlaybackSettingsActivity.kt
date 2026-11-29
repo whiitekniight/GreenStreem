@@ -100,7 +100,9 @@ class PlaybackSettingsActivity : AppCompatActivity() {
             "Auto next episode: $autoNextLabel",
             "Auto play last channel on startup: $autoplayLabel",
             "Default aspect ratio: $aspectLabel",
-            "Mini info timeout: $timeoutLabel"
+            "Mini info timeout: $timeoutLabel",
+            "Live pause (up to 30 minutes): ${if(prefs.getBoolean("live_pause_30_minutes",true)) "On" else "Off"}",
+            "About live pause and storage"
         )
 
         rvOptions.adapter = SimpleSettingsAdapter(options) { selection ->
@@ -117,6 +119,12 @@ class PlaybackSettingsActivity : AppCompatActivity() {
                 selection.startsWith("Auto play last channel") -> toggleBoolean(KEY_AUTOPLAY_LAST_CHANNEL, true)
                 selection.startsWith("Default aspect ratio") -> showAspectRatioDialog()
                 selection.startsWith("Mini info timeout") -> showMiniInfoTimeoutDialog()
+                selection.startsWith("Live pause (") -> {
+                    toggleBoolean("live_pause_30_minutes",true)
+                    if(!prefs.getBoolean("live_pause_30_minutes",true))LivePauseService.stop(this)
+                }
+                selection=="About live pause and storage" -> AlertDialog.Builder(this)
+                    .setTitle("About live pause").setMessage(LivePauseService.HELP+"\n\n"+LivePauseService.storageDetails()).setPositiveButton("OK",null).show()
             }
         }
     }

@@ -679,6 +679,18 @@
                 android:text="Pause" />
 
             <TextView
+                android:id="@+id/btnLiveGoLive"
+                style="@style/GreenStreemMovieControlButton"
+                android:visibility="gone"
+                android:text="Go Live" />
+
+            <TextView
+                android:id="@+id/btnLiveRewind"
+                style="@style/GreenStreemMovieControlButton"
+                android:visibility="gone"
+                android:text="−30 sec" />
+
+            <TextView
                 android:id="@+id/btnMovieAudio"
                 style="@style/GreenStreemMovieControlButton"
                 android:text="Audio Track" />
