@@ -669,7 +669,7 @@
             android:layout_height="wrap_content"
             android:fillViewport="true"
             android:scrollbars="none">
-        <LinearLayout
+        <com.example.greenstreem.PlaybackControlsLayout
             android:id="@+id/movieControlsButtons"
             android:layout_width="match_parent"
             android:layout_height="48dp"
@@ -728,7 +728,7 @@
                 android:id="@+id/btnMovieSettings"
                 style="@style/GreenStreemMovieControlButton"
                 android:text="Playback" />
-        </LinearLayout>
+        </com.example.greenstreem.PlaybackControlsLayout>
         </HorizontalScrollView>
     </LinearLayout>
 

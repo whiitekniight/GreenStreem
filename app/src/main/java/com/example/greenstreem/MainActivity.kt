@@ -716,6 +716,7 @@ class MainActivity : FragmentActivity() {
         startLivePlaybackWatchdog()
         PlayBillingManager.start(this)
         setupMovieControls()
+        setupPlaybackControlsLayout()
         setupPhoneMovieTouchControls()
         setupNextEpisodePrompt()
         setupDynamicTimeRuler()
@@ -2037,6 +2038,49 @@ class MainActivity : FragmentActivity() {
             player?.seekToDefaultPosition();player?.play();hideMovieControls()
         }
         findViewById<View>(R.id.btnLiveRewind)?.setOnClickListener { seekMovieBy(-30_000L,false) }
+    }
+
+    private fun setupPlaybackControlsLayout() {
+        // Keep all playback actions visible and separated on both TV and touch screens.
+        val buttons = movieControlsButtons as PlaybackControlsLayout
+        val scroller = buttons.parent as HorizontalScrollView
+        val bar = scroller.parent as android.widget.LinearLayout
+        val index = bar.indexOfChild(scroller)
+        scroller.removeView(buttons)
+        bar.removeView(scroller)
+        bar.addView(buttons, index, android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        buttons.wrapButtons = true
+        val compact = isTouchscreenPhone()
+        buttons.compact = compact
+        val gap = dp(if (compact) 4 else 6)
+        for (n in 0 until buttons.childCount) {
+            (buttons.getChildAt(n) as? TextView)?.apply {
+                maxLines = 2
+                if (compact) textSize = 11f
+                setPadding(dp(4), 0, dp(4), 0)
+                val params = layoutParams as android.widget.LinearLayout.LayoutParams
+                params.setMargins(gap, gap, gap, gap)
+                params.marginStart = gap; params.marginEnd = gap
+                layoutParams = params
+            }
+        }
+        if (compact) {
+            movieControlsBar.setPadding(dp(8), dp(4), dp(8), dp(4))
+            tvMovieControlsTitle.textSize = 15f
+            tvMovieControlsPosition.textSize = 11f
+            (tvMovieControlsTitle.parent as View).layoutParams = (tvMovieControlsTitle.parent as View).layoutParams.apply { height = dp(24) }
+            findViewById<View>(R.id.movieProgressRow).layoutParams = findViewById<View>(R.id.movieProgressRow).layoutParams.apply { height = dp(18) }
+            findViewById<View>(R.id.tvMovieControlsDropHint).visibility = View.GONE
+            listOf(tvMovieProgressStart, tvMovieProgressEnd).forEach { label ->
+                label.textSize = 10f
+                label.layoutParams = label.layoutParams.apply { width = dp(54) }
+            }
+        }
+        if (compact) (movieControlsBar.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams).apply {
+            marginStart = dp(12); marginEnd = dp(12); bottomMargin = dp(12)
+            movieControlsBar.layoutParams = this
+        }
     }
 
     private fun setupPhoneMovieTouchControls() {
