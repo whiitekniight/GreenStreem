@@ -65,7 +65,11 @@ private fun Activity.applyGreenStreemFullscreenSafely() {
         window.decorView.setBackgroundColor(Color.rgb(16,24,32))
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (!packageManager.hasSystemFeature("android.software.leanback")) {
-            findViewById<View>(android.R.id.content)?.applySafeSystemInsets()
+            if (this is MainActivity) {
+                applyPlayerSystemInsets()
+            } else {
+                findViewById<View>(android.R.id.content)?.applySafeSystemInsets()
+            }
         }
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN,
