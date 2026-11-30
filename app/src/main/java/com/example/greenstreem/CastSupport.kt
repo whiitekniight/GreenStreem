@@ -38,6 +38,10 @@ internal object CastSupport {
     fun localAddress(): String=NetworkInterface.getNetworkInterfaces().toList().sortedBy { if(it.name.startsWith("wlan") || it.name.startsWith("eth")) 0 else 1 }.flatMap { it.inetAddresses.toList() }
         .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress && !it.isLoopbackAddress }?.hostAddress
         ?: error("Connect this device to your home Wi-Fi first")
+    fun addressForRenderer(endpoint: String): String = java.net.DatagramSocket().use { socket ->
+        socket.connect(InetAddress.getByName(java.net.URL(endpoint).host), 9)
+        socket.localAddress.takeIf { it is java.net.Inet4Address && isLan(it) && !it.isAnyLocalAddress }?.hostAddress ?: localAddress()
+    }
     fun mime(url: String): String=when(url.substringBefore('?').substringBefore('#').substringAfterLast('.').lowercase()) {
         "m3u8" -> "application/x-mpegURL"
         "mpd" -> "application/dash+xml"
@@ -50,7 +54,7 @@ internal object CastSupport {
     fun position(player: androidx.media3.common.Player?): Long =
         if(player==null || player.playbackState==androidx.media3.common.Player.STATE_ENDED) 0 else player.currentPosition.coerceAtLeast(0)
     data class Media(val url: String,val title: String,val live: Boolean=false,val position: Long=0,
-                     val headers: Map<String,String> = emptyMap(),val relay: Relay?=null,val googleUrl: String?=null,val proxied: Boolean=false)
+                     val headers: Map<String,String> = emptyMap(),val relay: Relay?=null,val googleUrl: String?=null,val proxied: Boolean=false,val mimeHint: String?=null)
     data class Relay(val name: String,val size: Long,val item: SharedRecordingLibrary.Item?=null,
                      val remoteUrl: String="",val headers: Map<String,String> = emptyMap()) {
         fun open(c: Context,offset: Long): InputStream {

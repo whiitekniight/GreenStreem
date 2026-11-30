@@ -22,7 +22,8 @@ internal object DlnaCasting {
         }
         return factory.newDocumentBuilder().parse(xml.byteInputStream()).documentElement
     }
-    private fun Element.value(name: String)=getElementsByTagNameNS("*",name).item(0)?.textContent.orEmpty()
+    private fun Element.value(name: String)=(getElementsByTagNameNS("*",name).item(0)
+        ?: getElementsByTagName(name).item(0))?.textContent.orEmpty()
     internal fun describe(xml: String,location: String): Device? {
         val root=parse(xml)
         val base=root.value("URLBase").ifBlank { location }
@@ -64,6 +65,8 @@ internal object DlnaCasting {
             }
         }
     }
+    internal class TransportError(val action: String,val httpCode: Int,val upnpCode: String): IllegalStateException(
+        "TV rejected $action ($httpCode${if(upnpCode.isBlank()) "" else "/$upnpCode"}).")
     private fun soap(device: Device,action: String,fields: List<Pair<String,String>>): String {
         require(URL(device.endpoint).protocol=="http" && CastSupport.isLan(InetAddress.getByName(URL(device.endpoint).host)))
         val body="<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:$action xmlns:u=\"${device.service}\">"+
@@ -71,19 +74,26 @@ internal object DlnaCasting {
         return http.newCall(Request.Builder().url(device.endpoint).header("SOAPAction","\"${device.service}#$action\"")
             .post(body.toRequestBody("text/xml; charset=utf-8".toMediaType())).build()).execute().use {
             val body=it.body?.string().orEmpty()
-            check(it.isSuccessful) {
+            if(!it.isSuccessful) {
                 val code=runCatching { parse(body).value("errorCode") }.getOrDefault("")
-                "TV rejected $action (${it.code}${if(code.isBlank()) "" else "/$code"})."
+                throw TransportError(action,it.code,code)
             }
             body
         }
     }
     fun load(device: Device,media: CastSupport.Media) {
-        val mime=if(CastSupport.mime(media.url)=="video/mp2t") "video/mpeg" else CastSupport.mime(media.url)
+        val sourceMime=media.mimeHint ?: CastSupport.mime(media.url)
+        val mime=if(sourceMime=="video/mp2t") "video/mpeg" else sourceMime
         val metadata="<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>${CastSupport.xml(media.title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo=\"http-get:*:${mime}:*\">${CastSupport.xml(media.url)}</res></item></DIDL-Lite>"
         // Samsung rejects a new Play transition if the previous resource is still active.
         runCatching { action(device,"Stop") }
-        soap(device,"SetAVTransportURI",listOf("InstanceID" to "0","CurrentURI" to media.url,"CurrentURIMetaData" to metadata))
+        try {
+            soap(device,"SetAVTransportURI",listOf("InstanceID" to "0","CurrentURI" to media.url,"CurrentURIMetaData" to metadata))
+        } catch(e: TransportError) {
+            if(e.upnpCode !in listOf("714","716"))throw e
+            // Some renderers reject DIDL metadata but can inspect the same HTTP resource.
+            soap(device,"SetAVTransportURI",listOf("InstanceID" to "0","CurrentURI" to media.url,"CurrentURIMetaData" to ""))
+        }
         soap(device,"Play",listOf("InstanceID" to "0","Speed" to "1"))
         if(!media.live && media.position>0) runCatching { seek(device,media.position) }
     }

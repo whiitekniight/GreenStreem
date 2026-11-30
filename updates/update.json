@@ -1,6 +1,6 @@
 {
-  "versionCode": 115,
-  "versionName": "1.9.79",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/faa6bd2840cb274939d5dcb01c915da95fee00ab/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Fixes clipped focus rings in Settings, Groups and guide channel logos. Playback buttons now fit together without sideways scrolling, with spaced outlines on TV and a smaller phone panel. Includes the phone fullscreen alignment fix from 1.9.77, resumed-series Start Now fix from 1.9.76 and live pause/rewind from 1.9.75. Recorder preview 0.2.1 remains current."
+  "versionCode": 116,
+  "versionName": "1.9.80",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/f3f926546f38b0f84f7691d9ca556533b8d5e3d5/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Improves movie casting to DLNA TVs: GreenStreem handles provider headers and redirects, supports seeking, and releases the local movie connection during TV handoff. Keep the casting phone/tablet connected to the same Wi-Fi while watching. Includes the 1.9.79 focus-ring, playback-control and phone fullscreen fixes, resumed-series Start Now and live pause/rewind. Recorder preview 0.2.1 remains current."
 }

@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** One Cast button and one device list. No app receivers, app pairing, or protocol choices. */
-internal class TvCastingController(private val activity: FragmentActivity,private val onStateChanged: (Boolean)->Unit = {}) {
+internal class TvCastingController(private val activity: FragmentActivity,private val beforeMovieCast: ()->Unit = {},private val onStateChanged: (Boolean)->Unit = {}) {
     // Keep the active TV across player-screen recreation without retaining any Activity or callbacks.
     private companion object {
         var sessionDlna: DlnaCasting.Device?=null
@@ -144,7 +144,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         chooser?.dismiss(); stopDiscovery()
         val root=column()
         root.addView(TextView(activity).apply {
-            text=if(media.relay==null) "Select a TV on your Wi-Fi." else "Select a TV on your Wi-Fi. Keep this phone/tablet connected while the recording plays."
+            text=if(media.relay==null) { if(media.live) "Select a TV on your Wi-Fi." else "Select a TV on your Wi-Fi. Keep this device connected while the movie plays." } else "Select a TV on your Wi-Fi. Keep this phone/tablet connected while the recording plays."
             setTextColor(Color.LTGRAY); textSize=16f; setPadding(0,0,0,12)
         })
         val devices=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL }; root.addView(devices)
@@ -190,7 +190,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         routeCallback?.let { router?.removeCallback(it) }; routeCallback=null
         dlnaJob?.cancel(); dlnaJob=null; multicast?.let { if(it.isHeld) it.release() }; multicast=null
     }
-    private suspend fun prepare(media: CastSupport.Media,google: Boolean=false): CastSupport.Media {
+    private suspend fun prepare(media: CastSupport.Media,google: Boolean=false,renderer: DlnaCasting.Device?=null): CastSupport.Media {
         if(media.live && media.url.substringBefore('?').endsWith(".ts",true)) {
             message("Preparing video for your TV...")
             CastMediaRelayService.beginLive(activity.applicationContext,media)
@@ -210,6 +210,26 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
             }
             error("Could not cast this recording. Check storage and Wi-Fi.")
         }
+        // Progressive DLNA movies use a seekable LAN URL so the app handles provider headers/HTTPS redirects.
+        if(!google && !media.live && renderer!=null &&
+            java.net.URI(media.url).path.orEmpty().substringAfterLast('.').lowercase() !in listOf("m3u8","mpd")) {
+            message("Preparing movie for your TV…")
+            CastMediaRelayService.releaseMovieConnection()
+            val relay=CastVodRelay(media)
+            try {
+                val info=coroutineScope {
+                    val probe=async(Dispatchers.IO) { relay.probe() }
+                    try { probe.await() } catch(e: Exception) { relay.close();throw e }
+                }
+                CastMediaRelayService.beginVod(activity.applicationContext,relay)
+                repeat(40) {
+                    val url=withContext(Dispatchers.IO) { CastMediaRelayService.vodUrl(renderer.endpoint) }
+                    if(url!=null)return media.copy(url=url,headers=emptyMap(),googleUrl=null,proxied=true,mimeHint=info.mime)
+                    delay(100)
+                }
+                error("Could not prepare movie casting. Check Wi-Fi and try again.")
+            } catch(e: Exception) { relay.close();throw e }
+        }
         require(android.net.Uri.parse(media.url).scheme in listOf("http","https")) { "This source cannot be cast" }
         return media
     }
@@ -224,7 +244,8 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
             runCatching {
                 switchTarget()
                 activeDlna?.takeIf { it.endpoint!=device.endpoint }?.let { old -> withContext(Dispatchers.IO) { runCatching { DlnaCasting.action(old,"Stop") } } }
-                val prepared=prepare(media)
+                if(!media.live && media.relay==null)beforeMovieCast()
+                val prepared=prepare(media,renderer=device)
                 withContext(Dispatchers.IO) { DlnaCasting.load(device,prepared) }
                 var playing=false
                 repeat(12) { if(!playing) { delay(500); playing=withContext(Dispatchers.IO) { DlnaCasting.playing(device) } } }
@@ -234,7 +255,10 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 onStateChanged(true);watchSession();started(); chooser?.dismiss()
             }.onFailure {
                 if(it is CancellationException) throw it
-                clearSession();message(it.message ?: "The TV could not play this video")
+                val wasCasting=isCasting
+                clearSession()
+                if(!wasCasting && !media.live && media.relay==null)onStateChanged(false)
+                message(it.message ?: "The TV could not play this video")
             }
         } }
     }

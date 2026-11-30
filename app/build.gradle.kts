@@ -42,8 +42,8 @@ android {
         minSdk = 23
         targetSdk = 36
         testInstrumentationRunner = "com.example.greenstreem.RecordingLifecycleTest"
-        versionCode = 115
-        versionName = "1.9.79"
+        versionCode = 116
+        versionName = "1.9.80"
     }
 
     flavorDimensions += "distribution"

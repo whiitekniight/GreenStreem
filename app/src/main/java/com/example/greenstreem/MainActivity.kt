@@ -387,9 +387,9 @@ class MainActivity : FragmentActivity() {
     private var didInitialCategoryLoad = false
     private var lastVodAudioWarningKey: String? = null
     private var currentVodUrl: String? = null
-    private val tvCasting: TvCastingController by lazy { TvCastingController(this) { active ->
+    private val tvCasting: TvCastingController by lazy { TvCastingController(this,beforeMovieCast={ if(currentVodUrl!=null)player?.stop() }) { active ->
         updateCastingNotice(active)
-        if(active) { playbackSession?.isActive=false;livePauseJob?.cancel();usingLivePause=false;LivePauseService.stop(this) }
+        if(active) { if(currentVodUrl!=null)player?.stop();playbackSession?.isActive=false;livePauseJob?.cancel();usingLivePause=false;LivePauseService.stop(this) }
         if(!active && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
             if(currentVodResumeKey==null && currentLivePlaybackUrl!=null) prepareLiveWithPause(currentLivePlaybackUrl!!,currentChannel?.name.orEmpty())
             else { if(player?.playbackState==androidx.media3.common.Player.STATE_IDLE) player?.prepare();player?.play() }

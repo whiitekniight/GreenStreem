@@ -43,4 +43,28 @@ class DlnaCastingTest {
             assertTrue(bodies[3].contains("00:00:30"))
         } finally { server.stop() }
     }
+    @Test fun retriesResourceRejectionOnceWithoutMetadataBeforePlaying() {
+        val actions=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val metadata=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server=object:fi.iki.elonen.NanoHTTPD("127.0.0.1",0) {
+            override fun serve(s:IHTTPSession):Response {
+                val action=s.headers["soapaction"].orEmpty().substringAfter('#').trim('"');actions.add(action)
+                val body=mutableMapOf<String,String>();s.parseBody(body)
+                if(action=="SetAVTransportURI") {
+                    val doc=javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(body["postData"]!!.byteInputStream())
+                    val value=doc.getElementsByTagName("CurrentURIMetaData").item(0).textContent;metadata.add(value)
+                    if(value.isNotEmpty())return newFixedLengthResponse(Response.Status.INTERNAL_ERROR,"text/xml","<Envelope><Body><errorCode>716</errorCode></Body></Envelope>")
+                }
+                return newFixedLengthResponse(Response.Status.OK,"text/xml","<Envelope/>")
+            }
+        }
+        server.start(5000,true)
+        try {
+            DlnaCasting.load(DlnaCasting.Device("Strict TV","http://127.0.0.1:${server.listeningPort}/control","urn:schemas-upnp-org:service:AVTransport:1"),
+                CastSupport.Media("http://127.0.0.1/movie.mp4","Movie",mimeHint="video/mp4"))
+            assertEquals(listOf("Stop","SetAVTransportURI","SetAVTransportURI","Play"),actions.toList())
+            assertTrue(metadata.first().contains("http-get:*:video/mp4:*"));assertEquals("",metadata.last())
+        } finally { server.stop() }
+    }
+
 }

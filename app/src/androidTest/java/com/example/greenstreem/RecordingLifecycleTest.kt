@@ -3,6 +3,7 @@ package com.example.greenstreem
 @Suppress("DEPRECATION")
 class RecordingLifecycleTest : android.app.Instrumentation() {
     private var nativeCastTarget: String?=null
+    private var castVodUi=false
     private var fullscreenUi=false
     private var nextEpisodeUi=false
     private var latestUi=false
@@ -14,11 +15,12 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
     private var permissionUi=false
     private var storageProbe=false
     private var fallbackUi=false
-    override fun onCreate(arguments: android.os.Bundle?) { fullscreenUi=arguments?.getString("fullscreenUi")=="true"; nextEpisodeUi=arguments?.getString("nextEpisodeUi")=="true"; latestPause=arguments?.getString("latestPause")=="true"; latestUi=arguments?.getString("latestUi")=="true" || latestPause; recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
+    override fun onCreate(arguments: android.os.Bundle?) { castVodUi=arguments?.getString("castVodUi")=="true"; fullscreenUi=arguments?.getString("fullscreenUi")=="true"; nextEpisodeUi=arguments?.getString("nextEpisodeUi")=="true"; latestPause=arguments?.getString("latestPause")=="true"; latestUi=arguments?.getString("latestUi")=="true" || latestPause; recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
     override fun onStart() {
         val result=android.os.Bundle()
         try {
-            if(fullscreenUi) { FullscreenInsetsChecks(this).run() }
+            if(castVodUi) { CastVodChecks(this).run() }
+            else if(fullscreenUi) { FullscreenInsetsChecks(this).run() }
             else if(nextEpisodeUi) { NextEpisodeChecks(this).run() }
             else if(latestUi) { LatestFeedbackChecks(this).run(latestPause) }
             else if(recoveryUi) { CastRecoveryChecks(this).run() }
@@ -33,7 +35,7 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
             } else if(fallbackUi) testMissingPickerFallback()
             else if(permissionUi) testPermissionGuidance()
             else { testScheduledJobSurvivesBackgroundAndReportsStreamFailure();testDirectStorageRecording() }
-            result.putString("stream",if(fullscreenUi) "PASS: phone video fills window in both orientations, overlays avoid cutout and bars without accumulating padding" else if(nextEpisodeUi) "PASS: fresh and reopened series, final-ten-second seek, Start Now and following episode playback" else if(latestPause) "PASS: live touch/remote pause, resume, Go Live, raw TS, startup capture, channel cleanup, retention and low storage" else if(latestUi) "PASS: series HTTP/JSON/timeout fallback, playback retry, playing-row recycling, live pause/resume/Go Live, channel cleanup and rolling retention" else if(priorityUi) "PASS: group recycling / persistence / touch and remote Settings access" else if(guideUi) "PASS: tablet header / fixed cursor / refresh / cast retune / remote Back assertions" else "PASS: recording lifecycle / local storage assertions");finish(-1,result)
+            result.putString("stream",if(castVodUi) "PASS: movie casting 716 reproduction, protected redirect relay, decode, seek, movie switch, URL revocation and Stop" else if(fullscreenUi) "PASS: phone video fills window in both orientations, overlays avoid cutout and bars without accumulating padding" else if(nextEpisodeUi) "PASS: fresh and reopened series, final-ten-second seek, Start Now and following episode playback" else if(latestPause) "PASS: live touch/remote pause, resume, Go Live, raw TS, startup capture, channel cleanup, retention and low storage" else if(latestUi) "PASS: series HTTP/JSON/timeout fallback, playback retry, playing-row recycling, live pause/resume/Go Live, channel cleanup and rolling retention" else if(priorityUi) "PASS: group recycling / persistence / touch and remote Settings access" else if(guideUi) "PASS: tablet header / fixed cursor / refresh / cast retune / remote Back assertions" else "PASS: recording lifecycle / local storage assertions");finish(-1,result)
         }
         catch(e: Throwable) { result.putString("stream","FAIL: ${e}\n${android.util.Log.getStackTraceString(e)}"); finish(0,result) }
     }

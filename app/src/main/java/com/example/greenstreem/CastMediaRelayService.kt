@@ -12,6 +12,8 @@ import java.util.UUID
 class CastMediaRelayService: Service() {
     companion object {
         @Volatile internal var source: CastSupport.Relay?=null
+        @Volatile private var vodSource: CastVodRelay?=null
+        @Volatile private var vodKey=""
         @Volatile private var liveSource: CastSupport.Media?=null
         @Volatile private var live: CastLiveStream?=null
         @Volatile private var liveKey=""
@@ -19,14 +21,25 @@ class CastMediaRelayService: Service() {
         @Volatile private var key=""
         internal fun begin(c: Context,relay: CastSupport.Relay) {
             require(relay.size>0) { "This recording is empty" }
-            liveSource=null; source=relay; key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
+            vodSource=null; liveSource=null; source=relay; key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
             val intent=Intent(c,CastMediaRelayService::class.java)
             if(Build.VERSION.SDK_INT>=26) c.startForegroundService(intent) else c.startService(intent)
         }
         internal fun beginLive(c: Context,media: CastSupport.Media) {
-            source=null;liveSource=media;key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
+            vodSource=null; source=null;liveSource=media;key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
             val intent=Intent(c,CastMediaRelayService::class.java)
             if(Build.VERSION.SDK_INT>=26)c.startForegroundService(intent) else c.startService(intent)
+        }
+        internal fun releaseMovieConnection() { vodSource?.close() }
+        internal fun beginVod(c: Context,relay: CastVodRelay) {
+            source=null;liveSource=null;vodSource=relay;key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
+            val intent=Intent(c,CastMediaRelayService::class.java)
+            if(Build.VERSION.SDK_INT>=26)c.startForegroundService(intent) else c.startService(intent)
+        }
+        internal fun vodUrl(renderer: String): String? {
+            if(port==0 || vodKey!=key || vodSource==null)return null
+            val extension=when(vodSource?.info?.mime) { "video/x-matroska" -> "mkv"; "video/webm" -> "webm"; "video/mpeg", "video/mp2t" -> "ts"; else -> "mp4" }
+            return "http://${CastSupport.addressForRenderer(renderer)}:$port/$key/movie.$extension"
         }
         internal fun liveUrl(hls: Boolean): String? {
             if(port==0 || liveKey!=key)return null
@@ -47,16 +60,20 @@ class CastMediaRelayService: Service() {
     }
     private var server: NanoHTTPD?=null
     private var wake: PowerManager.WakeLock?=null
+    @Volatile private var activeVod: CastVodRelay?=null
     override fun onBind(intent: Intent?)=null
     override fun onStartCommand(intent: Intent?,flags: Int,startId: Int): Int {
-        if(intent?.action=="stop" || (source==null && liveSource==null)) { stopSelf(); return START_NOT_STICKY }
+        if(intent?.action=="stop" || (source==null && liveSource==null && vodSource==null)) { stopSelf(); return START_NOT_STICKY }
         val manager=getSystemService(NotificationManager::class.java)
         if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(NotificationChannel("cast_relay","Casting video",NotificationManager.IMPORTANCE_LOW))
         val stop=PendingIntent.getService(this,9,Intent(this,CastMediaRelayService::class.java).setAction("stop"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=if(Build.VERSION.SDK_INT>=26) Notification.Builder(this,"cast_relay") else Notification.Builder(this)
-        startForeground(805,n.setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Casting ${liveSource?.title ?: source?.name}")
+        startForeground(805,n.setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Casting ${liveSource?.title ?: source?.name ?: "movie"}")
             .setContentText("Keep this device connected to Wi-Fi")
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop casting",stop).setOngoing(true).build())
+        val oldVod=activeVod;activeVod=vodSource
+        if(oldVod!==activeVod)oldVod?.close()
+        vodKey=if(activeVod!=null)key else ""
         val previous=live;live=null
         previous?.let { kotlin.concurrent.thread(name="Cast relay cleanup",isDaemon=true) { it.close() } }
         liveSource?.let { live=CastLiveStream(it,java.io.File(cacheDir,"cast-live-${UUID.randomUUID()}"));liveKey=key }
@@ -66,6 +83,21 @@ class CastMediaRelayService: Service() {
                 override fun serve(s: IHTTPSession): Response {
                     fun reply(status: Response.Status,text: String)=newFixedLengthResponse(status,"text/plain",text)
                     if(!runCatching { CastSupport.isLan(java.net.InetAddress.getByName(s.remoteIpAddress)) }.getOrDefault(false)) return reply(Response.Status.FORBIDDEN,"")
+                    val movie=activeVod
+                    if(movie!=null && key.isNotBlank() && s.uri.matches(Regex("/${key}/movie\\.(mp4|mkv|webm|ts)"))) {
+                        if(s.method==Method.OPTIONS)return reply(Response.Status.OK,"").apply {
+                            addHeader("Access-Control-Allow-Origin","*");addHeader("Access-Control-Allow-Methods","GET, HEAD, OPTIONS")
+                            addHeader("Access-Control-Allow-Headers","Range");addHeader("Access-Control-Allow-Private-Network","true")
+                        }
+                        if(s.method !in listOf(Method.GET,Method.HEAD))return reply(Response.Status.METHOD_NOT_ALLOWED,"")
+                        return runCatching { movie.serve(s.method==Method.HEAD,s.headers["range"]) }.getOrElse {
+                            reply(Response.Status.SERVICE_UNAVAILABLE,"Movie source unavailable")
+                        }.apply {
+                            addHeader("Access-Control-Allow-Origin","*");addHeader("Access-Control-Allow-Private-Network","true")
+                            addHeader("Access-Control-Expose-Headers","Content-Range, Accept-Ranges, Content-Length")
+                            addHeader("Cache-Control","no-store")
+                        }
+                    }
                     if(liveSource!=null && key.isNotBlank() && s.uri.startsWith("/$key/")) {
                         val engine=live ?: return reply(Response.Status.SERVICE_UNAVAILABLE,"")
                         if(s.method==Method.OPTIONS)return reply(Response.Status.OK,"").apply {
@@ -110,5 +142,5 @@ class CastMediaRelayService: Service() {
         } catch(e: Exception) { stopSelf() }
         return START_NOT_STICKY
     }
-    override fun onDestroy() { server?.stop(); server=null;val previous=live;live=null;previous?.let { kotlin.concurrent.thread(name="Cast relay cleanup",isDaemon=true) { it.close() } };liveSource=null; port=0; key=""; source=null; wake?.let { if(it.isHeld) it.release() }; wake=null; super.onDestroy() }
+    override fun onDestroy() { activeVod?.close();activeVod=null;vodSource=null;vodKey="";server?.stop(); server=null;val previous=live;live=null;previous?.let { kotlin.concurrent.thread(name="Cast relay cleanup",isDaemon=true) { it.close() } };liveSource=null; port=0; key=""; source=null; wake?.let { if(it.isHeld) it.release() }; wake=null; super.onDestroy() }
 }
