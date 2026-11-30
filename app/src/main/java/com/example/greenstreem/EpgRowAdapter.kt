@@ -304,7 +304,11 @@ class EpgRowAdapter(
             2 -> 42
             else -> 34
         }
-        val sizePx = holder.itemView.context.dp(sizeDp)
+        // A large logo must not exceed the guide row or its focus outline is clipped.
+        val rowHeight = holder.itemView.layoutParams.height.takeIf { it > 0 }
+            ?: holder.itemView.context.dp(34)
+        val maxLogoSize = (rowHeight - holder.itemView.context.dp(4)).coerceAtLeast(holder.itemView.context.dp(8))
+        val sizePx = holder.itemView.context.dp(sizeDp).coerceAtMost(maxLogoSize)
         holder.ivLogo.layoutParams = holder.ivLogo.layoutParams.apply {
             width = sizePx
             height = sizePx

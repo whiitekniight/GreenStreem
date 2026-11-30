@@ -238,6 +238,10 @@ class SettingsActivity : AppCompatActivity() {
             holder.tvTitle.text = item.title
             holder.ivIcon.setImageResource(item.iconRes)
             holder.itemView.background = AppearanceTheme.buttonBackground(holder.itemView.context)
+            // Focus is shown by the outline; enlarging a full-width row clips its edges.
+            holder.itemView.animate().cancel()
+            holder.itemView.scaleX = 1f
+            holder.itemView.scaleY = 1f
             
             holder.itemView.setOnClickListener { onClick(item) }
             
@@ -246,9 +250,6 @@ class SettingsActivity : AppCompatActivity() {
                     updateDetailView(item)
                     val currentPosition = holder.bindingAdapterPosition
                     if (currentPosition != RecyclerView.NO_POSITION) onFocused(currentPosition)
-                    holder.itemView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(200).start()
-                } else {
-                    holder.itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(200).start()
                 }
             }
         }

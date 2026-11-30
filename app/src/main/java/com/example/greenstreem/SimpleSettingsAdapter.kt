@@ -25,6 +25,9 @@ class SimpleSettingsAdapter(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
+            layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(context.dp(4), context.dp(6), context.dp(4), context.dp(6))
+            }
         }
         val text = TextView(context).apply {
             id = android.R.id.text1
@@ -57,19 +60,15 @@ class SimpleSettingsAdapter(
         holder.progress?.visibility = if (loading) View.VISIBLE else View.GONE
         holder.toggle?.visibility = if (toggleState == null) View.GONE else View.VISIBLE
         holder.toggle?.isChecked = toggleState?.second == true
+        holder.itemView.animate().cancel()
+        holder.itemView.scaleX = 1f
+        holder.itemView.scaleY = 1f
         holder.itemView.isFocusable = true
         holder.itemView.background = AppearanceTheme.buttonBackground(holder.itemView.context)
         holder.itemView.setPadding(32, 24, 32, 24)
         
         holder.itemView.setOnClickListener { onClick(item) }
         
-        holder.itemView.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                holder.itemView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(200).start()
-            } else {
-                holder.itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(200).start()
-            }
-        }
     }
 
     override fun getItemCount() = items.size

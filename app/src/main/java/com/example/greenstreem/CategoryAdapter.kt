@@ -44,6 +44,10 @@ class CategoryAdapter(
             holder.itemView.context.dp(12),
             holder.itemView.context.dp(if (isPlaylistHeader) 12 else 10)
         )
+        holder.itemView.animate().cancel()
+        holder.itemView.scaleX = 1f
+        holder.itemView.scaleY = 1f
+        holder.itemView.translationZ = 0f
         holder.itemView.isFocusable = true
         holder.itemView.background = if (isPlaylistHeader) {
             AppearanceTheme.categoryHeaderBackground(holder.itemView.context)
@@ -52,7 +56,8 @@ class CategoryAdapter(
         }
         (holder.itemView.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
             val verticalMargin = holder.itemView.context.dp(3)
-            params.setMargins(0, verticalMargin, 0, verticalMargin)
+            val horizontalMargin = holder.itemView.context.dp(4)
+            params.setMargins(horizontalMargin, verticalMargin, horizontalMargin, verticalMargin)
             holder.itemView.layoutParams = params
         }
 
@@ -74,23 +79,10 @@ class CategoryAdapter(
         
         holder.itemView.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
-                holder.itemView.animate()
-                    .scaleX(1.03f)
-                    .scaleY(1.03f)
-                    .translationZ(2f)
-                    .setDuration(150)
-                    .start()
                 val pos = holder.bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) {
                     onCategoryFocus(items[pos], pos)
                 }
-            } else {
-                holder.itemView.animate()
-                    .scaleX(1.0f)
-                    .scaleY(1.0f)
-                    .translationZ(0f)
-                    .setDuration(150)
-                    .start()
             }
         }
     }
