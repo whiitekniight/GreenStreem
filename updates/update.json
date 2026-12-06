@@ -1,6 +1,6 @@
 {
-  "versionCode": 116,
-  "versionName": "1.9.80",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/f3f926546f38b0f84f7691d9ca556533b8d5e3d5/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Improves movie casting to DLNA TVs: GreenStreem handles provider headers and redirects, supports seeking, and releases the local movie connection during TV handoff. Keep the casting phone/tablet connected to the same Wi-Fi while watching. Includes the 1.9.79 focus-ring, playback-control and phone fullscreen fixes, resumed-series Start Now and live pause/rewind. Recorder preview 0.2.1 remains current."
+  "versionCode": 121,
+  "versionName": "1.9.85",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/037fbb600234a7883d52d71b6e4f467bda871ff2/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Pressing the Android Home button now stops playback and closes GreenStreem, so a live stream does not keep running behind the home screen. Also includes the existing DLNA movie casting, playback controls, phone fullscreen, guide and recording improvements."
 }
