@@ -1,0 +1,38 @@
+{
+  "version": "1.9.85",
+  "versionCode": 121,
+  "sha256": "8F6B3BAA593A3A648D2465F30C5782EE388188C04D0AE78290A1129EE29A70A6",
+  "feed": {
+    "versionCode": 121,
+    "versionName": "1.9.85",
+    "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/037fbb600234a7883d52d71b6e4f467bda871ff2/greenstreem-site/downloads/greenstreem-customer.apk",
+    "notes": "Pressing the Android Home button now stops playback and closes GreenStreem, so a live stream does not keep running behind the home screen. Also includes the existing DLNA movie casting, playback controls, phone fullscreen, guide and recording improvements."
+  },
+  "pages": [
+    {
+      "url": "https://greenstreemlabs.com/",
+      "showsVersion": true,
+      "immutableLink": true
+    },
+    {
+      "url": "https://www.greenstreemlabs.com/",
+      "showsVersion": true,
+      "immutableLink": true
+    }
+  ],
+  "downloads": [
+    {
+      "url": "https://greenstreemlabs.com/downloads/greenstreem-customer.apk",
+      "bytes": 10978654,
+      "sha256": "8F6B3BAA593A3A648D2465F30C5782EE388188C04D0AE78290A1129EE29A70A6",
+      "matchesBuild": true
+    },
+    {
+      "url": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/037fbb600234a7883d52d71b6e4f467bda871ff2/greenstreem-site/downloads/greenstreem-customer.apk",
+      "bytes": 10978654,
+      "sha256": "8F6B3BAA593A3A648D2465F30C5782EE388188C04D0AE78290A1129EE29A70A6",
+      "matchesBuild": true
+    }
+  ],
+  "verifiedUtc": "2026-12-06T18:30:40.1552806Z"
+}

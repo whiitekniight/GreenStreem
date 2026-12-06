@@ -844,12 +844,17 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (suppressExitOnUserLeaveHint || isChangingConfigurations) return
-        if(usingLivePause) {
-            LivePauseService.pausedAtSeconds=(LivePauseService.buffer?.earliestSeconds() ?: 0.0)+(player?.currentPosition ?: 0L)/1000.0
-            player?.pause()
-            return
+        if (currentVodResumeKey != null) saveVodResumeProgress()
+        stopVodResumeTicker()
+        if (usingLivePause || livePauseJob?.isActive == true) {
+            livePauseJob?.cancel()
+            livePauseJob = null
+            usingLivePause = false
+            LivePauseService.stop(this)
         }
-        player?.pause()
+        // Home leaves the player task; stop the media item now so a live source
+        // cannot keep its network feed alive behind the launcher.
+        player?.stop()
         finishAndRemoveTask()
     }
 

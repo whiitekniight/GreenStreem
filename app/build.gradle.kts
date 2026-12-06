@@ -4,9 +4,12 @@ plugins {
 }
 
 import java.util.Properties
+import java.io.File
 
 val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystorePropertiesFile = rootProject.file(
+    providers.gradleProperty("signingPropertiesFile").orNull ?: "keystore.properties"
+)
 if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
@@ -42,8 +45,8 @@ android {
         minSdk = 23
         targetSdk = 36
         testInstrumentationRunner = "com.example.greenstreem.RecordingLifecycleTest"
-        versionCode = 116
-        versionName = "1.9.80"
+        versionCode = 121
+        versionName = "1.9.85"
     }
 
     flavorDimensions += "distribution"
@@ -84,7 +87,9 @@ android {
     signingConfigs {
         if (hasPlaySigningConfig) {
             create("playUpload") {
-                storeFile = rootProject.file(signingProperty("storeFile")!!)
+                val configuredStore = File(signingProperty("storeFile")!!)
+                storeFile = if (configuredStore.isAbsolute) configuredStore
+                    else File(keystorePropertiesFile.parentFile, configuredStore.path)
                 storePassword = signingProperty("storePassword")
                 keyAlias = signingProperty("keyAlias")
                 keyPassword = signingProperty("keyPassword")
