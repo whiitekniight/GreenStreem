@@ -61,7 +61,7 @@ class RecordingsActivity : AppCompatActivity() {
             val array=result.getJSONArray("jobs")
             remoteJobs=(0 until array.length()).map { array.getJSONObject(it) }
             remoteStatus?.text="Computer: ${result.optString("folder")}"
-        }.onFailure { remoteStatus?.text="Recorder computer unavailable. Keep it running on the same network. Previously loaded recordings remain listed." }
+        }.onFailure { remoteStatus?.text="GreenStreem Server unavailable. Keep it running on the same network. Previously loaded recordings remain listed." }
         else remoteJobs=emptyList()
         refreshRows()
     }
@@ -106,7 +106,7 @@ class RecordingsActivity : AppCompatActivity() {
         val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
         val tree=prefs.getString("recording_tree_uri", "").orEmpty()
         root.addView(TextView(this).apply {
-            text=if(PcRecorder.enabled(this@RecordingsActivity)) "Schedules save on your recorder computer" else if(tree.isBlank()) "Saving to: Network folder" else if(RecordingLocalFolders.direct(tree)) "Saving to: ${RecordingLocalFolders.label(this@RecordingsActivity,tree)}" else "Saving to: Local / USB folder"
+            text=if(PcRecorder.enabled(this@RecordingsActivity)) "Schedules save on GreenStreem Server" else if(tree.isBlank()) "Saving to: Network folder" else if(RecordingLocalFolders.direct(tree)) "Saving to: ${RecordingLocalFolders.label(this@RecordingsActivity,tree)}" else "Saving to: Local / USB folder"
             setTextColor(android.graphics.Color.LTGRAY); textSize=16f; setPadding(0,2,0,2); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
         })
         if(!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) root.addView(TextView(this).apply {
@@ -137,7 +137,7 @@ class RecordingsActivity : AppCompatActivity() {
             button("Cancel selection") { selectedRecordingIds.clear(); showJobs() }
         } else {
         button("Options") {
-            val options=arrayOf("Recording storage","Shared recordings","Computer recorder","Help")
+            val options=arrayOf("Recording storage","Shared recordings","GreenStreem Client","Help")
             AlertDialog.Builder(this).setTitle("Recording options").setItems(options) { _, index ->
                 when(index) {
                     0 -> chooseRecordingStorage()
@@ -169,7 +169,7 @@ class RecordingsActivity : AppCompatActivity() {
                 holder.addView(TextView(this@RecordingsActivity).apply { text=itemTitle;setTextColor(android.graphics.Color.WHITE);textSize=18f;setTypeface(null,android.graphics.Typeface.BOLD) })
                 holder.addView(TextView(this@RecordingsActivity).apply {
                     val date=DateFormat.getDateTimeInstance(DateFormat.FULL,DateFormat.SHORT).format(Date(start))
-                    text="$channel · $date\n${if(repeating) repeatLabel(mode) else "One time"} · ${before}m early · ${after}m late\n$state · ${if(row.local!=null) "This device" else "Recorder computer"}"
+                    text="$channel · $date\n${if(repeating) repeatLabel(mode) else "One time"} · ${before}m early · ${after}m late\n$state · ${if(row.local!=null) "This device" else "GreenStreem Server"}"
                     setTextColor(0xffc4d0dc.toInt());textSize=15f;setPadding(0,4,0,8)
                 })
                 if(scheduleOnly) {
@@ -194,7 +194,7 @@ class RecordingsActivity : AppCompatActivity() {
             true
         }
         remoteStatus=TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY);setPadding(0,2,0,2); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
-            text=if(PcRecorder.connected(this@RecordingsActivity)) "Loading recorder computer..." else "" }
+            text=if(PcRecorder.connected(this@RecordingsActivity)) "Loading GreenStreem Server..." else "" }
         root.addView(remoteStatus)
         val empty=TextView(this).apply {
             text=if(scheduleOnly) "No upcoming recordings. Schedule a program from the TV guide to see it here." else "No recordings yet. Hold a program in the TV guide, then choose Schedule recording."
@@ -248,7 +248,7 @@ class RecordingsActivity : AppCompatActivity() {
                 else if(actions[index]=="Play recording") playRemote(job)
                 else if(actions[index]=="Edit schedule") editRemoteSchedule(job)
                 else AlertDialog.Builder(this).setTitle(actions[index]+"?")
-                    .setMessage(if(actions[index].startsWith("Stop")) "Stops this recording and future weekly repeats. Saved video is kept." else "Permanently deletes this file from the recorder computer.")
+                    .setMessage(if(actions[index].startsWith("Stop")) "Stops this recording and future weekly repeats. Saved video is kept." else "Permanently deletes this file from GreenStreem Server storage.")
                     .setNegativeButton("Keep",null).setPositiveButton("Confirm") { _,_ -> lifecycleScope.launch {
                         runCatching { if(actions[index].startsWith("Stop")) PcRecorder.cancel(this@RecordingsActivity,job.getString("id")) else PcRecorder.delete(this@RecordingsActivity,job.getString("id")) }
                             .onSuccess { refreshRemote() }.onFailure { Toast.makeText(this@RecordingsActivity,it.message,Toast.LENGTH_LONG).show() }
@@ -262,7 +262,7 @@ class RecordingsActivity : AppCompatActivity() {
             view.player=it
             it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
             it.addListener(object: androidx.media3.common.Player.Listener {
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { Toast.makeText(this@RecordingsActivity,"Cannot replay: check the recorder computer and drive",Toast.LENGTH_LONG).show() }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { Toast.makeText(this@RecordingsActivity,"Cannot replay: check GreenStreem Server and its drive",Toast.LENGTH_LONG).show() }
             })
             it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
             it.setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri("${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content")))

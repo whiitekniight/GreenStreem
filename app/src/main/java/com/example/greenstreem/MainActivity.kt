@@ -1040,8 +1040,8 @@ class MainActivity : FragmentActivity() {
         val title=listing?.let { DataUtils.decodeBase64(it.title) } ?: channel.name
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(28,8,28,8) }
         root.addView(TextView(this).apply {
-            text=if(PcRecorder.enabled(this@MainActivity)) "The recorder computer must stay on. This device can be off after confirmation."
-            else "Keep this device on and connected. Recording stops automatically at the end time. Android can limit long background recordings; use a recorder computer for recording while this device is off."
+            text=if(PcRecorder.enabled(this@MainActivity)) "GreenStreem Server must stay on. This device can be off after confirmation."
+            else "Keep this device on and connected. Recording stops automatically at the end time. Android can limit long background recordings; use GreenStreem Server to record while this device is off."
         })
         val minutes=listOf(0,1,2,3,5,10,15,30)
         fun padding(label: String): android.widget.Spinner {

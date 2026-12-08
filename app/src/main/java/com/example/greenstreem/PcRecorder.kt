@@ -34,7 +34,7 @@ internal object PcRecorder {
         }.generateKey()
     }
     fun token(c: Context): String {
-        val raw=prefs(c).getString("token",null) ?: error("Connect to your PC recorder first")
+        val raw=prefs(c).getString("token",null) ?: error("Connect to GreenStreem Server first")
         val pieces=raw.split(':')
         return Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,Base64.decode(pieces[0],Base64.NO_WRAP)))
@@ -71,7 +71,7 @@ internal object PcRecorder {
             val result=stream?.bufferedReader()?.use { reader ->
                 val text=reader.readText();require(text.length<2_000_000) { "Recorder response is too large" };JSONObject(text)
             } ?: JSONObject()
-            check(good) { result.optString("error","PC recorder could not complete this request") }
+            check(good) { result.optString("error","GreenStreem Server could not complete this request") }
             return result
         } finally { conn.disconnect() }
     }
@@ -84,7 +84,7 @@ internal object PcRecorder {
     suspend fun schedule(c: Context,title: String,channel: String,url: String,start: Long,end: Long,weekly: Boolean=false,guideStart: Long=start,guideEnd: Long=end,repeatMode: String=if(weekly) "weekly" else "once",padBefore: Int=0,padAfter: Int=0)=withContext(Dispatchers.IO) {
         if(repeatMode in listOf("daily","weekdays")) {
             val info=request(address(c),"/v1/info")
-            require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Recorder on your PC to version 0.3.0 to use daily and weekday schedules" }
+            require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Server on your computer to version 0.3.0 to use daily and weekday schedules" }
         }
         request(address(c),"/v1/jobs","POST",JSONObject().put("guide_start",guideStart).put("guide_end",guideEnd).put("weekly",repeatMode!="once").put("repeat_mode",repeatMode).put("pad_before",padBefore).put("pad_after",padAfter).put("zone",java.util.TimeZone.getDefault().id).put("id",java.util.UUID.randomUUID().toString()).put("title",title)
             .put("channel",channel).put("url",url).put("start",start).put("end",end),token(c))
@@ -92,7 +92,7 @@ internal object PcRecorder {
     suspend fun cancel(c: Context,id: String)=withContext(Dispatchers.IO) { request(address(c),"/v1/jobs/$id/cancel","POST",JSONObject(),token(c)) }
     suspend fun edit(c: Context,id: String,repeatMode: String,before: Int,after: Int)=withContext(Dispatchers.IO) {
         val info=request(address(c),"/v1/info")
-        require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Recorder on your PC to version 0.3.0 to edit schedules" }
+            require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Server on your computer to version 0.3.0 to edit schedules" }
         request(address(c),"/v1/jobs/$id/schedule","POST",JSONObject().put("repeat_mode",repeatMode).put("pad_before",before).put("pad_after",after),token(c))
     }
     suspend fun delete(c: Context,id: String)=withContext(Dispatchers.IO) { request(address(c),"/v1/jobs/$id","DELETE",token=token(c)) }
@@ -114,7 +114,7 @@ internal object PcRecorder {
                     val value=JSONObject(String(packet.data,0,packet.length,Charsets.UTF_8))
                     if(value.optString("service")=="greenstreem-recorder") {
                         val base="${packet.address.hostAddress}:${value.getInt("port")}"
-                        found[base]=value.optString("name","PC recorder")
+                        found[base]=value.optString("name","GreenStreem Server")
                     }
                 } catch(_: java.net.SocketTimeoutException) {} catch(_: org.json.JSONException) {}
             }
