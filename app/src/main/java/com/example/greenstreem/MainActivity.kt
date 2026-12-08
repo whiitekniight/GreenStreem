@@ -324,7 +324,6 @@ class MainActivity : FragmentActivity() {
     private var lastLivePlaybackAdvancedAtMs = 0L
     private var lastLivePlaybackReconnectAtMs = 0L
     private var lastLiveVideoFrameRenderedAtMs = 0L
-    private var hasLiveVideoFrameRendered = false
     private var currentLivePlaybackUrl: String? = null
     private var currentLivePlaybackUrls: List<String> = emptyList()
     private var currentLivePlaybackUrlIndex = 0
@@ -1054,9 +1053,14 @@ class MainActivity : FragmentActivity() {
         }
         val before=if(!immediate) padding("Start early") else null
         val after=padding("Finish late")
-        val weekly=android.widget.CheckBox(this).apply { text="Repeat weekly · same day and local time";visibility=if(immediate) View.GONE else View.VISIBLE }
-        root.addView(weekly)
-        root.addView(TextView(this).apply { text="Weekly repeats use this channel and time slot, even if the guide title changes. One recording at a time.";setPadding(0,8,0,8) })
+        val repeatModes=listOf("One time","Every week","Weekdays (Mon–Fri)","Every day")
+        root.addView(TextView(this).apply { text="Repeat";setPadding(0,16,0,4);visibility=if(immediate) View.GONE else View.VISIBLE })
+        val repeat=android.widget.Spinner(this).apply {
+            adapter=android.widget.ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,repeatModes)
+            visibility=if(immediate) View.GONE else View.VISIBLE
+            root.addView(this)
+        }
+        root.addView(TextView(this).apply { text="Repeats use this channel and time slot, even if the guide title changes.";setPadding(0,8,0,8);visibility=if(immediate) View.GONE else View.VISIBLE })
         fun submit(test: Boolean) {
             val now=System.currentTimeMillis()
             val start=if(test) now+10000L else if(immediate) now else (listing!!.startTimestamp*1000)-minutes[before!!.selectedItemPosition]*60000L
@@ -1064,8 +1068,11 @@ class MainActivity : FragmentActivity() {
             val url=if(isM3uPlaylist()) channel.streamUrl else buildLiveStreamUrl(channel.id,LIVE_STREAM_FORMAT_TS)
             lifecycleScope.launch {
                 runCatching {
-                    if(PcRecorder.enabled(this@MainActivity)) PcRecorder.schedule(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,!test && !immediate && weekly.isChecked,if(!test && !immediate) listing!!.startTimestamp*1000 else start,if(!test && !immediate) listing!!.stopTimestamp*1000 else end)
-                    else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,!test && !immediate && weekly.isChecked,if(!test && !immediate) listing!!.startTimestamp*1000 else start,if(!test && !immediate) listing!!.stopTimestamp*1000 else end)
+                    val mode=if(test || immediate) "once" else listOf("once","weekly","weekdays","daily")[repeat.selectedItemPosition]
+                    val gs=if(!test && !immediate) listing!!.startTimestamp*1000 else start
+                    val ge=if(!test && !immediate) listing!!.stopTimestamp*1000 else end
+                    if(PcRecorder.enabled(this@MainActivity)) PcRecorder.schedule(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
+                    else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
                 }.onSuccess {
                     refreshRecordingMarkers()
                     Toast.makeText(this@MainActivity,if(PcRecorder.enabled(this@MainActivity)) "Recorder confirmed. This device can now be off." else if(test) "Test starts in 10 seconds" else "Recording scheduled",Toast.LENGTH_LONG).show()
@@ -1878,7 +1885,6 @@ class MainActivity : FragmentActivity() {
             player?.setHandleAudioBecomingNoisy(true)
             player?.setVideoFrameMetadataListener(VideoFrameMetadataListener { _, _, _, _ ->
                 if (currentVodResumeKey == null && currentChannel != null) {
-                    hasLiveVideoFrameRendered = true
                     lastLiveVideoFrameRenderedAtMs = System.currentTimeMillis()
                 }
             })
@@ -2638,7 +2644,6 @@ class MainActivity : FragmentActivity() {
         lastLivePlaybackPositionMs = -1L
         lastLivePlaybackAdvancedAtMs = System.currentTimeMillis()
         lastLiveVideoFrameRenderedAtMs = lastLivePlaybackAdvancedAtMs
-        hasLiveVideoFrameRendered = false
     }
 
     private fun updateKeepScreenAwake() {
@@ -2668,16 +2673,18 @@ class MainActivity : FragmentActivity() {
         if (position > lastLivePlaybackPositionMs + 500L) {
             lastLivePlaybackPositionMs = position
             lastLivePlaybackAdvancedAtMs = now
-            return
         }
 
         val stuckMs = now - lastLivePlaybackAdvancedAtMs
         val reconnectCooldownMs = now - lastLivePlaybackReconnectAtMs
         val isBufferingTooLong = currentPlayer.playbackState == Player.STATE_BUFFERING && stuckMs > 12_000L
         val frameStuckMs = now - lastLiveVideoFrameRenderedAtMs
+        val hasSelectedVideoTrack = currentPlayer.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSelected(it) && group.isTrackSupported(it) }
+        }
         val isVideoFrameFrozen = currentPlayer.playbackState == Player.STATE_READY &&
             currentPlayer.playWhenReady &&
-            hasLiveVideoFrameRendered &&
+            hasSelectedVideoTrack &&
             frameStuckMs > 8_000L
         if (!isBufferingTooLong && !isVideoFrameFrozen) return
         val reconnectCooldownLimitMs = if (isBufferingTooLong) 15_000L else 30_000L

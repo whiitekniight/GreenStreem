@@ -1,6 +1,6 @@
 {
-  "versionCode": 121,
-  "versionName": "1.9.85",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/037fbb600234a7883d52d71b6e4f467bda871ff2/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Pressing the Android Home button now stops playback and closes GreenStreem, so a live stream does not keep running behind the home screen. Also includes the existing DLNA movie casting, playback controls, phone fullscreen, guide and recording improvements."
+  "versionCode": 122,
+  "versionName": "1.9.86",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/461b48b361899ac3e14e669106b36d6ff499d826/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Manage scheduled recordings from a dedicated screen: edit or cancel a schedule, choose one-time, weekly, weekdays or daily repeats, and set padding before and after. Recorded shows can be cast and seeked during playback. Includes live playback recovery improvements. Recorder 0.3.0 is required for editing computer-recorder schedules and daily or weekday repeats."
 }

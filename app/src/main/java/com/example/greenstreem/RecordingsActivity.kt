@@ -39,22 +39,20 @@ class RecordingsActivity : AppCompatActivity() {
     }
     private var rows=emptyList<Row>()
     private var remoteJobs=emptyList<org.json.JSONObject>()
-    private var listAdapter: ArrayAdapter<String>?=null
+    private var listAdapter: android.widget.BaseAdapter?=null
     private var refreshJob: kotlinx.coroutines.Job?=null
     private var remoteStatus: TextView?=null
+    private var scheduleOnly=false
     private fun refreshRows() {
         val list=recordingList ?: return
         val oldPosition=list.firstVisiblePosition
         val oldId=rows.getOrNull(oldPosition)?.id
         val offset=list.getChildAt(0)?.top ?: 0
         val focusedId=rows.getOrNull(list.selectedItemPosition)?.id
-        rows=(RecordingSchedule.jobs(this).map { Row(local=it) }+remoteJobs.map { Row(remote=it) }).sortedByDescending { it.local?.start ?: it.remote!!.getLong("start") }
-        val labels=rows.map { row -> row.local?.let {
-            (if(it.id in selectedRecordingIds) "Selected: " else "")+"${it.title} · ${it.channel}\n${DateFormat.getDateTimeInstance().format(Date(it.start))} · ${it.state}"+(if(it.weekly) " · Weekly" else "")+" · This device\n${it.detail}"
-        } ?: row.remote!!.let {
-            "${it.getString("title")} · ${it.getString("channel")}\n${DateFormat.getDateTimeInstance().format(Date(it.getLong("start")))} · ${it.getString("state")}"+(if(it.optInt("weekly")==1) " · Weekly" else "")+" · Recorder computer\n${it.optString("detail")}"
-        } }
-        listAdapter?.apply { setNotifyOnChange(false);clear();addAll(labels);notifyDataSetChanged() }
+        rows=(RecordingSchedule.jobs(this).map { Row(local=it) }+remoteJobs.map { Row(remote=it) })
+            .filter { !scheduleOnly || if(it.local!=null) it.local.state in listOf("Scheduled","Recording") && it.local.state!="Cancelled" else it.remote!!.let { j -> j.optString("state") in listOf("Scheduled","Recording") } }
+            .sortedByDescending { it.local?.start ?: it.remote!!.getLong("start") }
+        listAdapter?.notifyDataSetChanged()
         if(focusedId!=null && list.hasFocus()) list.setSelection(rows.indexOfFirst { it.id==focusedId }.coerceAtLeast(0))
         else list.setSelectionFromTop(rows.indexOfFirst { it.id==oldId }.takeIf { it>=0 } ?: oldPosition.coerceAtMost((rows.size-1).coerceAtLeast(0)),offset)
     }
@@ -81,6 +79,7 @@ class RecordingsActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if(player!=null) { player?.release(); player=null; showJobs() }
                 else if(selectedRecordingIds.isNotEmpty()) { selectedRecordingIds.clear(); showJobs() }
+                else if(scheduleOnly) { scheduleOnly=false;showJobs() }
                 else finish()
             }
         })
@@ -102,7 +101,7 @@ class RecordingsActivity : AppCompatActivity() {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(16,4,16,4); setBackgroundColor(0xff101820.toInt()) }
         val heading=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
         heading.addView(ScreenBack.button(this).apply { tag="screen_back" })
-        heading.addView(TextView(this).apply { setPadding((12*resources.displayMetrics.density).toInt(),0,0,0);text=if(selectedRecordingIds.isEmpty()) "Recordings" else "Recordings (${selectedRecordingIds.size} selected)"; textSize=20f; setTextColor(android.graphics.Color.WHITE) },LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(TextView(this).apply { setPadding((12*resources.displayMetrics.density).toInt(),0,0,0);text=if(scheduleOnly) "Scheduled recordings" else if(selectedRecordingIds.isEmpty()) "Recordings" else "Recordings (${selectedRecordingIds.size} selected)"; textSize=20f; setTextColor(android.graphics.Color.WHITE) },LinearLayout.LayoutParams(0,-2,1f))
         root.addView(heading)
         val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
         val tree=prefs.getString("recording_tree_uri", "").orEmpty()
@@ -120,6 +119,11 @@ class RecordingsActivity : AppCompatActivity() {
                     .onFailure { Toast.makeText(this@RecordingsActivity,"Enable Alarms & reminders in Android Settings",Toast.LENGTH_LONG).show() }
             }
         })
+        val upcomingCount=(jobs.count { it.state in listOf("Scheduled","Recording") }+remoteJobs.count { it.optString("state") in listOf("Scheduled","Recording") })
+        if(selectedRecordingIds.isEmpty()) root.addView(Button(this).apply {
+            text=if(scheduleOnly) "All recordings" else "Manage scheduled recordings ($upcomingCount)";isAllCaps=false;textSize=16f;setTextColor(android.graphics.Color.WHITE);backgroundTintList=null
+            background=AppearanceTheme.buttonBackground(this@RecordingsActivity);setOnClickListener { scheduleOnly=!scheduleOnly;showJobs() }
+        },LinearLayout.LayoutParams(-1,android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin=4;bottomMargin=4 })
         val toolbar=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,0,0,2) }
         fun button(label: String, action: ()->Unit) {
             toolbar.addView(Button(this).apply {
@@ -143,11 +147,42 @@ class RecordingsActivity : AppCompatActivity() {
                 }
             }.show()
         }
-        button("Refresh") { showJobs() }
+        button("Refresh") { lifecycleScope.launch { refreshRemote() };showJobs() }
         }
         root.addView(toolbar)
         val list=ListView(this)
-        listAdapter=ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,mutableListOf<String>())
+        listAdapter=object: android.widget.BaseAdapter() {
+            override fun getCount()=rows.size
+            override fun getItem(position:Int)=rows[position]
+            override fun getItemId(position:Int)=position.toLong()
+            override fun getView(position:Int,convertView:android.view.View?,parent:android.view.ViewGroup):android.view.View {
+                val row=rows[position]
+                val itemTitle=row.local?.title ?: row.remote!!.optString("title","Recording")
+                val channel=row.local?.channel ?: row.remote!!.optString("channel","")
+                val start=row.local?.start ?: row.remote!!.optLong("start")
+                val state=row.local?.state ?: row.remote!!.optString("state")
+                val repeating=row.local?.let { it.repeating() } ?: (row.remote!!.optString("repeat_mode",if(row.remote!!.optInt("weekly")==1) "weekly" else "once")!="once")
+                val mode=row.local?.repeatMode ?: row.remote!!.optString("repeat_mode","weekly")
+                val before=row.local?.padBefore ?: row.remote!!.optInt("pad_before")
+                val after=row.local?.padAfter ?: row.remote!!.optInt("pad_after")
+                val holder=LinearLayout(this@RecordingsActivity).apply { orientation=LinearLayout.VERTICAL;setPadding(16,12,16,12);background=android.graphics.drawable.GradientDrawable().apply { setColor(0xff202b35.toInt());cornerRadius=12*resources.displayMetrics.density } }
+                holder.addView(TextView(this@RecordingsActivity).apply { text=itemTitle;setTextColor(android.graphics.Color.WHITE);textSize=18f;setTypeface(null,android.graphics.Typeface.BOLD) })
+                holder.addView(TextView(this@RecordingsActivity).apply {
+                    val date=DateFormat.getDateTimeInstance(DateFormat.FULL,DateFormat.SHORT).format(Date(start))
+                    text="$channel · $date\n${if(repeating) repeatLabel(mode) else "One time"} · ${before}m early · ${after}m late\n$state · ${if(row.local!=null) "This device" else "Recorder computer"}"
+                    setTextColor(0xffc4d0dc.toInt());textSize=15f;setPadding(0,4,0,8)
+                })
+                if(scheduleOnly) {
+                    val controls=LinearLayout(this@RecordingsActivity).apply { orientation=LinearLayout.HORIZONTAL }
+                    fun control(label:String,action:()->Unit) { controls.addView(Button(this@RecordingsActivity).apply { text=label;isAllCaps=false;setTextColor(android.graphics.Color.WHITE);backgroundTintList=null;background=AppearanceTheme.buttonBackground(this@RecordingsActivity);setOnClickListener { action() } },LinearLayout.LayoutParams(0,-2,1f).apply { if(label=="Edit") rightMargin=(10*resources.displayMetrics.density).toInt() }) }
+                    control("Edit") { if(row.local!=null) editLocalSchedule(row.local) else editRemoteSchedule(row.remote!!) }
+                    control("Cancel") { confirmCancelSchedule(row) }
+                } else {
+                    holder.addView(TextView(this@RecordingsActivity).apply { text=row.local?.detail ?: row.remote!!.optString("detail");setTextColor(android.graphics.Color.LTGRAY);textSize=14f })
+                }
+                return holder
+            }
+        }
         list.adapter=listAdapter
         list.setOnItemClickListener { _,_,position,_ -> rows.getOrNull(position)?.let { row ->
             if(row.local!=null) { if(selectedRecordingIds.isNotEmpty()) toggleSelection(row.local) else showRecordingActions(row.local) }
@@ -162,7 +197,7 @@ class RecordingsActivity : AppCompatActivity() {
             text=if(PcRecorder.connected(this@RecordingsActivity)) "Loading recorder computer..." else "" }
         root.addView(remoteStatus)
         val empty=TextView(this).apply {
-            text="No recordings yet. Hold a program in the TV guide, then choose Schedule recording."
+            text=if(scheduleOnly) "No upcoming recordings. Schedule a program from the TV guide to see it here." else "No recordings yet. Hold a program in the TV guide, then choose Schedule recording."
             setTextColor(android.graphics.Color.LTGRAY); textSize=17f; setPadding(8,24,8,24)
         }
         root.addView(empty)
@@ -200,6 +235,7 @@ class RecordingsActivity : AppCompatActivity() {
     private fun remoteActions(job: org.json.JSONObject) {
         val active=job.getString("state") in listOf("Scheduled","Recording")
         val actions=mutableListOf<String>()
+        if(job.optString("state")=="Scheduled") actions.add("Edit schedule")
         if(job.optLong("bytes")>0 && !active) actions.add("Play recording")
         if(active || job.optInt("weekly")==1) actions.add("Stop / cancel recording")
         if(!active && job.optInt("weekly")!=1) actions.add("Delete recording")
@@ -210,6 +246,7 @@ class RecordingsActivity : AppCompatActivity() {
                     .setMessage("${job.optString("state")} · ${job.optLong("bytes")} bytes\n${job.optString("detail").ifBlank { "No recording errors reported" }}")
                     .setPositiveButton("OK",null).show()
                 else if(actions[index]=="Play recording") playRemote(job)
+                else if(actions[index]=="Edit schedule") editRemoteSchedule(job)
                 else AlertDialog.Builder(this).setTitle(actions[index]+"?")
                     .setMessage(if(actions[index].startsWith("Stop")) "Stops this recording and future weekly repeats. Saved video is kept." else "Permanently deletes this file from the recorder computer.")
                     .setNegativeButton("Keep",null).setPositiveButton("Confirm") { _,_ -> lifecycleScope.launch {
@@ -223,13 +260,16 @@ class RecordingsActivity : AppCompatActivity() {
         val http=androidx.media3.datasource.DefaultHttpDataSource.Factory().setDefaultRequestProperties(mapOf("Authorization" to "Bearer ${PcRecorder.token(this)}"))
         player=ExoPlayer.Builder(this).build().also {
             view.player=it
+            it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
             it.addListener(object: androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { Toast.makeText(this@RecordingsActivity,"Cannot replay: check the recorder computer and drive",Toast.LENGTH_LONG).show() }
             })
+            it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
             it.setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri("${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content")))
             it.prepare();it.play()
         }
-        setContentView(view);ScreenBack.install(this)
+        val media=CastSupport.Media("",job.optString("title","Recording"),relay=CastSupport.Relay("recording.ts",job.optLong("bytes"),remoteUrl="${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content",headers=mapOf("Authorization" to "Bearer ${PcRecorder.token(this)}")))
+        setContentView(casting.wrapPlayer(view,{ media.copy(position=CastSupport.position(player)) }) { player?.pause() });ScreenBack.install(this)
     }
     private fun chooseBuiltInStorage() {
         lifecycleScope.launch {
@@ -264,18 +304,53 @@ class RecordingsActivity : AppCompatActivity() {
     }
     private fun showRecordingActions(job: RecordingSchedule.Job) {
         val actions=mutableListOf<String>()
+        if(job.state=="Scheduled") actions.add("Edit schedule")
         if(job.bytes>0) actions.add("Play recording")
-        if(job.weekly || job.state in listOf("Scheduled","Recording") || RecordingService.isRecording(job.id)) actions.add("Cancel recording")
+        if(job.repeating() || job.state in listOf("Scheduled","Recording") || RecordingService.isRecording(job.id)) actions.add("Cancel recording")
         else actions.add("Delete recording")
         actions.add("Details")
         AlertDialog.Builder(this).setTitle(job.title).setItems(actions.toTypedArray()) { _,index ->
             when(actions[index]) {
                 "Play recording" -> play(job)
+                "Edit schedule" -> editLocalSchedule(job)
                 "Cancel recording" -> { RecordingSchedule.cancel(this,job); showJobs() }
                 "Delete recording" -> confirmDelete(listOf(job))
                 else -> AlertDialog.Builder(this).setMessage("${job.state}\n${job.bytes} bytes\n${if(job.treeUri.isNotBlank()) job.outputUri else "${job.server}/${job.share}/${job.folder}/${job.file}"}\n${job.detail}").setPositiveButton("OK",null).show()
             }
         }.show()
+    }
+
+    private val paddingChoices=listOf(0,1,2,3,5,10,15,30)
+    private val repeatChoices=listOf("One time","Every week","Weekdays (Mon–Fri)","Every day")
+    private val repeatValues=listOf("once","weekly","weekdays","daily")
+    private fun repeatLabel(mode:String)=when(mode) { "weekly"->"Every week";"weekdays"->"Weekdays (Mon–Fri)";"daily"->"Every day";else->"One time" }
+    private fun confirmCancelSchedule(row: Row) {
+        val title=row.local?.title ?: row.remote!!.optString("title","Recording")
+        AlertDialog.Builder(this).setTitle("Cancel this schedule?").setMessage("$title will not record at the next scheduled time. Saved recordings are kept.")
+            .setNegativeButton("Keep schedule",null).setPositiveButton("Cancel schedule") { _,_ ->
+                lifecycleScope.launch { runCatching {
+                    if(row.local!=null) RecordingSchedule.cancel(this@RecordingsActivity,row.local)
+                    else PcRecorder.cancel(this@RecordingsActivity,row.remote!!.getString("id"))
+                }.onSuccess { if(row.local!=null) showJobs() else refreshRemote() }.onFailure { Toast.makeText(this@RecordingsActivity,it.message,Toast.LENGTH_LONG).show() } }
+            }.show()
+    }
+    private fun scheduleEditor(title: String,mode: String,beforeValue: Int,afterValue: Int,onSave:(String,Int,Int)->Unit) {
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8) }
+        fun spinner(label:String,values:List<String>,selected:Int):Spinner {
+            root.addView(TextView(this).apply { text=label;setPadding(0,12,0,4) })
+            return Spinner(this).also { it.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,values);it.setSelection(selected.coerceIn(values.indices));root.addView(it) }
+        }
+        val repeat=spinner("Repeat",repeatChoices,repeatValues.indexOf(mode).coerceAtLeast(0))
+        val before=spinner("Start early",paddingChoices.map { "$it minutes" },paddingChoices.indexOf(beforeValue).coerceAtLeast(0))
+        val after=spinner("Finish late",paddingChoices.map { "$it minutes" },paddingChoices.indexOf(afterValue).coerceAtLeast(0))
+        AlertDialog.Builder(this).setTitle("Edit schedule").setMessage(title).setView(root).setNegativeButton("Keep",null)
+            .setPositiveButton("Save changes") { _,_ -> onSave(repeatValues[repeat.selectedItemPosition],paddingChoices[before.selectedItemPosition],paddingChoices[after.selectedItemPosition]) }.show()
+    }
+    private fun editLocalSchedule(job: RecordingSchedule.Job) = scheduleEditor(job.title,job.repeatMode,job.padBefore,job.padAfter) { mode,before,after ->
+        runCatching { RecordingSchedule.edit(this,job,mode,before,after) }.onSuccess { showJobs();Toast.makeText(this,"Schedule updated",Toast.LENGTH_SHORT).show() }.onFailure { Toast.makeText(this,it.message,Toast.LENGTH_LONG).show() }
+    }
+    private fun editRemoteSchedule(job: org.json.JSONObject) = scheduleEditor(job.optString("title","Recording"),job.optString("repeat_mode",if(job.optInt("weekly")==1) "weekly" else "once"),job.optInt("pad_before"),job.optInt("pad_after")) { mode,before,after ->
+        lifecycleScope.launch { runCatching { PcRecorder.edit(this@RecordingsActivity,job.getString("id"),mode,before,after) }.onSuccess { refreshRemote();Toast.makeText(this@RecordingsActivity,"Schedule updated",Toast.LENGTH_SHORT).show() }.onFailure { Toast.makeText(this@RecordingsActivity,it.message,Toast.LENGTH_LONG).show() } }
     }
     private fun confirmDelete(jobs: List<RecordingSchedule.Job>) {
         if(jobs.isEmpty()) return

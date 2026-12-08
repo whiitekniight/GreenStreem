@@ -76,15 +76,25 @@ internal object PcRecorder {
         } finally { conn.disconnect() }
     }
     suspend fun jobs(c: Context)=withContext(Dispatchers.IO) { request(address(c),"/v1/jobs",token=token(c)) }
-    suspend fun schedule(c: Context,title: String,channel: String,url: String,start: Long,end: Long,weekly: Boolean=false,guideStart: Long=start,guideEnd: Long=end)=withContext(Dispatchers.IO) {
-        if(weekly) {
+    private fun supportsScheduleManager(version:String):Boolean {
+        val parts=version.split('.').map { it.toIntOrNull() ?: 0 }
+        val current=(parts+listOf(0,0,0)).take(3)
+        return current[0]>0 || current[1]>3 || current[1]==3 && current[2]>=0
+    }
+    suspend fun schedule(c: Context,title: String,channel: String,url: String,start: Long,end: Long,weekly: Boolean=false,guideStart: Long=start,guideEnd: Long=end,repeatMode: String=if(weekly) "weekly" else "once",padBefore: Int=0,padAfter: Int=0)=withContext(Dispatchers.IO) {
+        if(repeatMode in listOf("daily","weekdays")) {
             val info=request(address(c),"/v1/info")
-            require(info.optString("version").split('.').take(2).joinToString(".") !in listOf("0.1","0.0","")) { "Update GreenStreem Recorder on your PC to use weekly schedules" }
+            require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Recorder on your PC to version 0.3.0 to use daily and weekday schedules" }
         }
-        request(address(c),"/v1/jobs","POST",JSONObject().put("guide_start",guideStart).put("guide_end",guideEnd).put("weekly",weekly).put("zone",java.util.TimeZone.getDefault().id).put("id",java.util.UUID.randomUUID().toString()).put("title",title)
+        request(address(c),"/v1/jobs","POST",JSONObject().put("guide_start",guideStart).put("guide_end",guideEnd).put("weekly",repeatMode!="once").put("repeat_mode",repeatMode).put("pad_before",padBefore).put("pad_after",padAfter).put("zone",java.util.TimeZone.getDefault().id).put("id",java.util.UUID.randomUUID().toString()).put("title",title)
             .put("channel",channel).put("url",url).put("start",start).put("end",end),token(c))
     }
     suspend fun cancel(c: Context,id: String)=withContext(Dispatchers.IO) { request(address(c),"/v1/jobs/$id/cancel","POST",JSONObject(),token(c)) }
+    suspend fun edit(c: Context,id: String,repeatMode: String,before: Int,after: Int)=withContext(Dispatchers.IO) {
+        val info=request(address(c),"/v1/info")
+        require(supportsScheduleManager(info.optString("version"))) { "Update GreenStreem Recorder on your PC to version 0.3.0 to edit schedules" }
+        request(address(c),"/v1/jobs/$id/schedule","POST",JSONObject().put("repeat_mode",repeatMode).put("pad_before",before).put("pad_after",after),token(c))
+    }
     suspend fun delete(c: Context,id: String)=withContext(Dispatchers.IO) { request(address(c),"/v1/jobs/$id","DELETE",token=token(c)) }
     suspend fun discover(): List<Pair<String,String>> = withContext(Dispatchers.IO) {
         val found=linkedMapOf<String,String>()
