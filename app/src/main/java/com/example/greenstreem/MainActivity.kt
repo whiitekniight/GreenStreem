@@ -209,40 +209,44 @@ class MainActivity : FragmentActivity() {
     private fun prepareLiveWithPause(url: String, title: String) {
         livePauseJob?.cancel()
         usingLivePause=false
+        val currentPlayer=player ?: return
+        // Start the selected channel immediately. Building the optional rolling
+        // pause buffer must never hold channel changes behind a spinner.
+        showLivePausePreparing(false)
+        currentPlayer.setMediaItem(createLiveMediaItem(url))
+        currentPlayer.prepare()
+        currentPlayer.play()
         val enabled=getSharedPreferences("iptv_prefs",MODE_PRIVATE).getBoolean("live_pause_30_minutes",true)
         if(!enabled || tvCasting.isCasting) {
-            showLivePausePreparing(false)
             LivePauseService.stop(this)
-            player?.setMediaItem(createLiveMediaItem(url));player?.prepare();player?.play();return
+            return
         }
-        player?.stop()
-        showLivePausePreparing(true)
         try {
             LivePauseService.begin(this,url,title,IPTV_PLAYER_HEADERS+("User-Agent" to IPTV_PLAYER_USER_AGENT))
         } catch (_: Exception) {
-            showLivePausePreparing(false)
             LivePauseService.stop(this)
-            player?.setMediaItem(createLiveMediaItem(url));player?.prepare();player?.play()
-            Toast.makeText(this,"Live pause unavailable. Playing directly.",Toast.LENGTH_LONG).show()
             return
         }
         livePauseJob=lifecycleScope.launch {
             val deadline=System.currentTimeMillis()+25_000L
             while(currentLivePlaybackUrl==url && System.currentTimeMillis()<deadline && LivePauseService.readyUrl(url)==null && LivePauseService.problem(url)==null) delay(150)
             if(currentLivePlaybackUrl!=url)return@launch
-            showLivePausePreparing(false)
             val local=LivePauseService.readyUrl(url)
             usingLivePause=local!=null
             if(local==null) {
                 LivePauseService.stop(this@MainActivity)
-                Toast.makeText(this@MainActivity,"30-minute pause unavailable for this channel. Playing directly.",Toast.LENGTH_LONG).show()
+                // Some providers do not expose a stream the rolling buffer can
+                // read. Keep the already-playing direct stream and stay quiet;
+                // this is an optional feature, not a channel playback failure.
+                return@launch
             }
-            player?.setMediaItem(createLiveMediaItem(local ?: url));player?.prepare()
+            val wasPlaying=player?.playWhenReady==true
+            player?.setMediaItem(createLiveMediaItem(local));player?.prepare()
             val paused=LivePauseService.pausedAtSeconds
             if(paused!=null && usingLivePause) {
                 player?.seekTo(((paused-LivePauseService.buffer!!.earliestSeconds())*1000).toLong().coerceAtLeast(0L))
                 player?.pause()
-            } else player?.play()
+            } else if(wasPlaying) player?.play() else player?.pause()
         }
     }
     private var currentAspectRatioMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -2355,7 +2359,7 @@ class MainActivity : FragmentActivity() {
         val currentPlayer = player
         tvMovieControlsTitle.text = currentVodTitle ?: currentChannel?.name ?: "Playback"
         btnMoviePlayPause.text = if (currentPlayer?.playWhenReady == true) "Pause" else "Resume"
-        btnMoviePlayPause.isEnabled=usingLivePause || livePauseJob?.isActive!=true
+        btnMoviePlayPause.isEnabled=true
         val position = currentPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val duration = currentPlayer?.duration?.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
         updateMovieProgress(position, duration)
@@ -2383,7 +2387,6 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun toggleMoviePlayPause() {
-        if(livePauseJob?.isActive==true && !usingLivePause)return
         val currentPlayer = player ?: return
         if (currentPlayer.playWhenReady) {
             currentPlayer.pause()
