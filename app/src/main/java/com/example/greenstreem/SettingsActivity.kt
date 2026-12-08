@@ -70,6 +70,11 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
         ScreenBack.install(this)
 
+        val accent = AppearanceTheme.accentColor(this)
+        findViewById<TextView>(R.id.tvSettingsListHeader)?.setTextColor(accent)
+        findViewById<TextView>(R.id.tvSettingsDetailHeader)?.setTextColor(accent)
+        findViewById<View>(R.id.settingsPaneDivider)?.setBackgroundColor(accent)
+
         tvDetailTitle = findViewById(R.id.tvSettingDetailTitle)
         tvDetailDesc = findViewById(R.id.tvSettingDetailDesc)
         ivDetailIcon = findViewById(R.id.ivSettingIconLarge)
@@ -222,6 +227,8 @@ class SettingsActivity : AppCompatActivity() {
         private val onClick: (SettingItem) -> Unit
     ) : RecyclerView.Adapter<SettingsAdapter.ViewHolder>() {
 
+        private var selectedPosition = 0
+
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvTitle: TextView = view.findViewById(R.id.tvSettingTitle)
             val ivIcon: ImageView = view.findViewById(R.id.ivSettingIcon)
@@ -237,21 +244,40 @@ class SettingsActivity : AppCompatActivity() {
             val item = items[position]
             holder.tvTitle.text = item.title
             holder.ivIcon.setImageResource(item.iconRes)
-            holder.itemView.background = AppearanceTheme.buttonBackground(holder.itemView.context)
-            // Focus is shown by the outline; enlarging a full-width row clips its edges.
+            holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
             holder.itemView.animate().cancel()
             holder.itemView.scaleX = 1f
             holder.itemView.scaleY = 1f
+            applySelectionStyle(holder, position == selectedPosition || holder.itemView.hasFocus())
             
             holder.itemView.setOnClickListener { onClick(item) }
             
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    updateDetailView(item)
                     val currentPosition = holder.bindingAdapterPosition
+                    if (currentPosition != RecyclerView.NO_POSITION && selectedPosition != currentPosition) {
+                        val oldPosition = selectedPosition
+                        selectedPosition = currentPosition
+                        if (oldPosition in items.indices) notifyItemChanged(oldPosition)
+                    }
+                    applySelectionStyle(holder, selected = true)
+                    updateDetailView(item)
                     if (currentPosition != RecyclerView.NO_POSITION) onFocused(currentPosition)
+                } else {
+                    val currentPosition = holder.bindingAdapterPosition
+                    applySelectionStyle(holder, currentPosition == selectedPosition)
                 }
             }
+        }
+
+        private fun applySelectionStyle(holder: ViewHolder, selected: Boolean) {
+            holder.itemView.isSelected = selected
+            val color = AppearanceTheme.settingsCardTextColor(holder.itemView.context, selected)
+            holder.tvTitle.setTextColor(color)
+            ImageViewCompat.setImageTintList(
+                holder.ivIcon,
+                android.content.res.ColorStateList.valueOf(color)
+            )
         }
 
         override fun getItemCount() = items.size

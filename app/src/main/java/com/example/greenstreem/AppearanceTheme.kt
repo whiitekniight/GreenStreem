@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
+import androidx.core.graphics.ColorUtils
 
 object AppearanceTheme {
     private const val KEY_ACCENT = "appearance_accent"
@@ -46,6 +47,34 @@ object AppearanceTheme {
             addState(intArrayOf(android.R.attr.state_selected), focused)
             addState(intArrayOf(), normal)
         }
+    }
+
+    fun settingsCardBackground(context: Context): StateListDrawable {
+        val accent = accentColor(context)
+        val activeOutline = if (ColorUtils.calculateLuminance(accent) > 0.42) Color.BLACK else Color.WHITE
+        val active = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(8).toFloat()
+            setColor(accent)
+            setStroke(context.dp(2), activeOutline)
+        }
+        val normal = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(8).toFloat()
+            setColor(Color.parseColor("#1C252E"))
+            setStroke(context.dp(1), Color.parseColor("#46535F"))
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), active)
+            addState(intArrayOf(android.R.attr.state_pressed), active)
+            addState(intArrayOf(android.R.attr.state_selected), active)
+            addState(intArrayOf(), normal)
+        }
+    }
+
+    fun settingsCardTextColor(context: Context, selected: Boolean): Int {
+        if (!selected) return Color.WHITE
+        return if (ColorUtils.calculateLuminance(accentColor(context)) > 0.42) Color.BLACK else Color.WHITE
     }
 
     fun epgProgramBackground(context: Context): StateListDrawable {
