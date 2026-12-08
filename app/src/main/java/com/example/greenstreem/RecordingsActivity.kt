@@ -16,6 +16,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
 import jcifs.smb.SmbRandomAccessFile
 import java.text.DateFormat
@@ -23,6 +24,8 @@ import java.util.Date
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RecordingsActivity : AppCompatActivity() {
+    private fun recordingSourceFactory(data: androidx.media3.datasource.DataSource.Factory) =
+        ProgressiveMediaSource.Factory(data,DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(1 shl 20))
     private val folderPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if(uri!=null) runCatching {
             contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -265,7 +268,7 @@ class RecordingsActivity : AppCompatActivity() {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { Toast.makeText(this@RecordingsActivity,"Cannot replay: check GreenStreem Server and its drive",Toast.LENGTH_LONG).show() }
             })
             it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
-            it.setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri("${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content")))
+            it.setMediaSource(recordingSourceFactory(http).createMediaSource(MediaItem.fromUri("${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content")))
             it.prepare();it.play()
         }
         val media=CastSupport.Media("",job.optString("title","Recording"),relay=CastSupport.Relay("recording.ts",job.optLong("bytes"),remoteUrl="${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content",headers=mapOf("Authorization" to "Bearer ${PcRecorder.token(this)}")))
@@ -404,10 +407,11 @@ class RecordingsActivity : AppCompatActivity() {
         }
         player=ExoPlayer.Builder(this).build().also {
             view.player=it
+            it.setSeekBackIncrementMs(10_000);it.setSeekForwardIncrementMs(30_000)
             it.addListener(object: androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { Toast.makeText(this@RecordingsActivity,"Cannot replay: check recording storage",Toast.LENGTH_LONG).show() }
             })
-            it.setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(if(job.outputUri.isNotBlank()) job.outputUri else "smb://recording/${job.id}.ts")))
+            it.setMediaSource(recordingSourceFactory(factory).createMediaSource(MediaItem.fromUri(if(job.outputUri.isNotBlank()) job.outputUri else "smb://recording/${job.id}.ts")))
             it.prepare(); it.play()
         }
         setContentView(casting.wrapPlayer(view,{ CastSupport.recording(applicationContext,job).copy(position=CastSupport.position(player)) }) { player?.pause() });ScreenBack.install(this)

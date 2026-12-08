@@ -1,6 +1,6 @@
 {
-  "versionCode": 123,
-  "versionName": "1.9.87",
+  "versionCode": 124,
+  "versionName": "1.9.88",
   "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/ddef2c3c824191cf8ccead3532a51ef68b9a161d/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Recording setup is clearer: GreenStreem Client in Recordings connects to GreenStreem Server on your home network. Manage scheduled recordings: edit or cancel schedules, choose one-time, weekly, weekdays or daily repeats, and set padding before and after. Replay saved shows with seeking and casting. Includes live playback recovery improvements. GreenStreem Server 0.3.1 supports daily and weekday schedules."
+  "notes": "Recording playback is improved: seeking and the progress bar work more reliably on long transport-stream recordings. Casting a recording now identifies the selected recording correctly, uses its actual format, and retries a TV connection automatically. Includes GreenStreem Client and Server recording management improvements."
 }

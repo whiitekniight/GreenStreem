@@ -26,7 +26,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         var sessionGoogle=false
         var sessionLive=false
         var sessionMedia: CastSupport.Media?=null
-        var sessionLoadedUrl: String?=null
+        var sessionLoadedIdentity: String?=null
         val mediaLoadMutex=Mutex()
     }
     private val scope get()=activity.lifecycleScope
@@ -40,6 +40,9 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
     private var router: MediaRouter?=null
     private var routeCallback: MediaRouter.Callback?=null
     private var googlePending: Pair<CastSupport.Media,()->Unit>?=null
+    private var pendingGoogleRoute: MediaRouter.RouteInfo?=null
+    private var googleRouteRetryJob: Job?=null
+    private var googleRouteAttempts=0
     private var googleCallback: RemoteMediaClient.Callback?=null
     private var googleLoadTimeout: Job?=null
     private var lastGoogleInfo: MediaInfo?=null
@@ -62,10 +65,10 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
     private val sessionListener=object: SessionManagerListener<CastSession> {
         override fun onSessionStarted(session: CastSession,id: String) { sendGoogle(session) }
         override fun onSessionResumed(session: CastSession,suspended: Boolean) { if(googlePending!=null) sendGoogle(session) }
-        override fun onSessionStartFailed(session: CastSession,error: Int) { googlePending=null; message("Could not connect to that TV") }
-        override fun onSessionResumeFailed(session: CastSession,error: Int) { googlePending=null }
+        override fun onSessionStartFailed(session: CastSession,error: Int) { retryGoogleRoute() }
+        override fun onSessionResumeFailed(session: CastSession,error: Int) { retryGoogleRoute() }
         override fun onSessionEnded(session: CastSession,error: Int) {
-            val wasActive=activeGoogle; activeGoogle=false;sessionLoadedUrl=null; unregisterGoogleCallback(session)
+            val wasActive=activeGoogle; activeGoogle=false;sessionLoadedIdentity=null; unregisterGoogleCallback(session)
             if(wasActive && activeDlna==null) { CastMediaRelayService.stop(activity);onStateChanged(false) }
         }
         override fun onSessionStarting(session: CastSession) {}
@@ -90,7 +93,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
     }
     private fun clearSession() {
         val wasCasting=isCasting
-        activeDlna=null;activeGoogle=false;sessionLoadedUrl=null;requestedMedia=null
+        activeDlna=null;activeGoogle=false;sessionLoadedIdentity=null;requestedMedia=null
         sessionWatchdog?.cancel();sessionWatchdog=null
         controls?.dismiss();CastMediaRelayService.stop(activity)
         if(wasCasting) onStateChanged(false)
@@ -116,7 +119,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
     fun replaceMedia(media: CastSupport.Media,started: ()->Unit={}): Boolean {
         val dlna=activeDlna
         if(dlna==null && !activeGoogle) return false
-        if(media.url==sessionLoadedUrl && mediaLoadJob?.isActive!=true && (!media.live || !media.url.substringBefore('?').endsWith(".ts",true) || CastMediaRelayService.liveProblem()==null)) {
+        if(CastSupport.identity(media)==sessionLoadedIdentity && mediaLoadJob?.isActive!=true && (!media.live || !media.url.substringBefore('?').endsWith(".ts",true) || CastMediaRelayService.liveProblem()==null)) {
             requestedMedia=media;requestedStarted=started;started();return true
         }
         requestedMedia=media
@@ -136,7 +139,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
 
     fun open(media: CastSupport.Media?,selectDevice: Boolean=false,started: ()->Unit={}) {
         requestedStarted=started
-        if(isCasting && !selectDevice && (media==null || media.url==requestedMedia?.url)) { showControls();return }
+        if(isCasting && !selectDevice && (media==null || requestedMedia?.let { CastSupport.identity(media)==CastSupport.identity(it) }==true)) { showControls();return }
         if(isCasting && !selectDevice && media!=null && replaceMedia(media,started)) return
         if(!ProFeatureGate.require(activity,"Casting is available in GreenStreem Pro.")) return
         if(media==null) { message("Start playing a video first, then tap Cast"); return }
@@ -250,7 +253,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 var playing=false
                 repeat(12) { if(!playing) { delay(500); playing=withContext(Dispatchers.IO) { DlnaCasting.playing(device) } } }
                 check(playing) { "The TV could not play this video format. Phone playback is still available." }
-                activeDlna=device; activeGoogle=false; activeLive=media.live;sessionLoadedUrl=media.url
+                activeDlna=device; activeGoogle=false; activeLive=media.live;sessionLoadedIdentity=CastSupport.identity(media)
                 if(media.relay==null && !prepared.proxied) CastMediaRelayService.stop(activity)
                 onStateChanged(true);watchSession();started(); chooser?.dismiss()
             }.onFailure {
@@ -268,14 +271,35 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         val session=context.sessionManager.currentCastSession
         val device=CastDevice.getFromBundle(route.extras)
         if(session?.isConnected==true && session.castDevice?.deviceId==device?.deviceId) sendGoogle(session)
-        else { message("Connecting to ${route.name}…"); route.select() }
+        else { pendingGoogleRoute=route;googleRouteAttempts=0;message("Connecting to ${route.name}…");retryGoogleRoute() }
+    }
+    private fun retryGoogleRoute() {
+        val route=pendingGoogleRoute ?: return
+        if(googlePending==null) return
+        val deviceId=CastDevice.getFromBundle(route.extras)?.deviceId
+        val session=initializeGoogle()?.sessionManager?.currentCastSession
+        if(session?.isConnected==true && session.castDevice?.deviceId==deviceId) { sendGoogle(session);return }
+        if(googleRouteAttempts>=3) {
+            pendingGoogleRoute=null;googlePending=null;googleRouteRetryJob?.cancel();googleRouteRetryJob=null
+            message("Could not connect to that TV. Tap it again to retry.");return
+        }
+        googleRouteAttempts++
+        router?.selectRoute(route) ?: route.select()
+        googleRouteRetryJob?.cancel()
+        googleRouteRetryJob=scope.launch {
+            delay(3500)
+            if(googlePending==null) return@launch
+            val current=initializeGoogle()?.sessionManager?.currentCastSession
+            if(current?.isConnected==true && current.castDevice?.deviceId==deviceId) sendGoogle(current)
+            else retryGoogleRoute()
+        }
     }
     private fun unregisterGoogleCallback(session: CastSession?) { googleLoadTimeout?.cancel(); googleLoadTimeout=null; googleCallback?.let { session?.remoteMediaClient?.unregisterCallback(it) }; googleCallback=null }
     private fun sendGoogle(session: CastSession) {
         val pending=googlePending ?: return
-        googlePending=null
+        googlePending=null;pendingGoogleRoute=null;googleRouteRetryJob?.cancel();googleRouteRetryJob=null
         val attempt=++googleAttempt
-        sessionLoadedUrl=null
+        sessionLoadedIdentity=null
         unregisterGoogleCallback(session)
         mediaLoadJob?.cancel()
         mediaLoadJob=scope.launch { mediaLoadMutex.withLock {
@@ -283,7 +307,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 switchTarget(google=true)
                 val media=prepare(if(pending.first.live) pending.first else pending.first.copy(url=pending.first.googleUrl ?: pending.first.url),google=true)
                 val metadata=MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply { putString(MediaMetadata.KEY_TITLE,media.title) }
-                val info=MediaInfo.Builder(media.url).setContentType(CastSupport.mime(media.url))
+                val info=MediaInfo.Builder(media.url).setContentType(media.mimeHint ?: CastSupport.mime(media.url))
                     .setStreamType(if(media.live) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED).setMetadata(metadata).build()
                 val client=session.remoteMediaClient ?: error("TV disconnected")
                 lastGoogleInfo=info
@@ -301,7 +325,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                     override fun onStatusUpdated() {
                         if(attempt!=googleAttempt) return
                         if(!accepted && client.mediaStatus?.playerState==com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PLAYING) {
-                            accepted=true; googleLoadTimeout?.cancel(); activeGoogle=true; activeDlna=null; activeLive=media.live;sessionLoadedUrl=pending.first.url
+                            accepted=true; googleLoadTimeout?.cancel(); activeGoogle=true; activeDlna=null; activeLive=media.live;sessionLoadedIdentity=CastSupport.identity(pending.first)
                             if(pending.first.relay==null && !media.proxied) CastMediaRelayService.stop(activity)
                             onStateChanged(true);watchSession();pending.second(); chooser?.dismiss()
                         }
@@ -346,7 +370,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
     private fun command(action: String,delta: Long=0) {
         if(action=="stop") {
             mediaLoadJob?.cancel()
-            sessionLoadedUrl=null
+            sessionLoadedIdentity=null
             googleAttempt++
             googlePending=null
             unregisterGoogleCallback(castContext?.sessionManager?.currentCastSession)

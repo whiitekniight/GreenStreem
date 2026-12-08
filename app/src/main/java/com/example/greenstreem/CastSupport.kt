@@ -55,6 +55,10 @@ internal object CastSupport {
         if(player==null || player.playbackState==androidx.media3.common.Player.STATE_ENDED) 0 else player.currentPosition.coerceAtLeast(0)
     data class Media(val url: String,val title: String,val live: Boolean=false,val position: Long=0,
                      val headers: Map<String,String> = emptyMap(),val relay: Relay?=null,val googleUrl: String?=null,val proxied: Boolean=false,val mimeHint: String?=null)
+    fun identity(media: Media): String = media.relay?.let { relay ->
+        val source=relay.item?.id ?: relay.remoteUrl.ifBlank { relay.name }
+        "recording:$source:${relay.name}:${relay.size}"
+    } ?: media.url
     data class Relay(val name: String,val size: Long,val item: SharedRecordingLibrary.Item?=null,
                      val remoteUrl: String="",val headers: Map<String,String> = emptyMap()) {
         fun open(c: Context,offset: Long): InputStream {
@@ -78,6 +82,13 @@ internal object CastSupport {
             if(it.moveToFirst()) it.getLong(0) else job.bytes
         } ?: job.bytes else job.bytes
         val item=SharedRecordingLibrary.Item(job.id,job.title,size,job.start,uri,if(uri.isBlank()) job else null)
-        return Media("",job.title,relay=Relay(job.file,size,item))
+        val mime=when(Uri.parse(uri).lastPathSegment?.substringAfterLast('.',"")?.lowercase()
+            ?: job.file.substringAfterLast('.',"").lowercase()) {
+            "mkv" -> "video/x-matroska"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            else -> "video/mp2t"
+        }
+        return Media("",job.title,relay=Relay(job.file,size,item),mimeHint=mime)
     }
 }
