@@ -36,10 +36,23 @@ class ManageGroupsActivity : AppCompatActivity() {
         rvGroups = findViewById(R.id.rvGroups)
         rvGroups.layoutManager = LinearLayoutManager(this)
 
+        listOf(R.id.btnHideAll, R.id.btnUnhideAll).forEach { id ->
+            findViewById<Button>(id).apply {
+                backgroundTintList = null
+                background = AppearanceTheme.settingsCardBackground(this@ManageGroupsActivity)
+            }
+        }
         findViewById<Button>(R.id.btnHideAll).setOnClickListener { bulkAction(false) }
         findViewById<Button>(R.id.btnUnhideAll).setOnClickListener { bulkAction(true) }
 
         findViewById<SwitchCompat>(R.id.swAutoShowNewGroups).apply {
+            backgroundTintList = null
+            background = AppearanceTheme.settingsCardBackground(this@ManageGroupsActivity)
+            AppearanceTheme.tintSwitch(this)
+            setTextColor(AppearanceTheme.settingsCardTextColor(this@ManageGroupsActivity, false))
+            setOnFocusChangeListener { _, focused ->
+                setTextColor(AppearanceTheme.settingsCardTextColor(this@ManageGroupsActivity, focused))
+            }
             isChecked = NewGroupVisibility.autoShow(this@ManageGroupsActivity)
             isEnabled = false
             setOnCheckedChangeListener { _, enabled ->
@@ -165,10 +178,13 @@ class ManageGroupsActivity : AppCompatActivity() {
             holder.swVisible.isChecked = !hiddenIds.contains(item.id)
             holder.swVisible.isClickable = true
             holder.swVisible.isFocusable = false
+            AppearanceTheme.tintSwitch(holder.swVisible)
             
             holder.itemView.isFocusable = true
-            holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
-            holder.itemView.setOnFocusChangeListener { _, hasFocus ->
+            holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
+            holder.tvName.setTextColor(AppearanceTheme.settingsCardTextColor(holder.itemView.context, holder.itemView.hasFocus()))
+            holder.itemView.setOnFocusChangeListener { view, hasFocus ->
+                holder.tvName.setTextColor(AppearanceTheme.settingsCardTextColor(view.context, hasFocus))
                 if (hasFocus) {
                     val currentPosition = holder.bindingAdapterPosition
                     if (currentPosition != RecyclerView.NO_POSITION) onFocused(currentPosition)
@@ -186,6 +202,7 @@ class ManageGroupsActivity : AppCompatActivity() {
         }
 
         override fun getItemCount() = items.size
+
     }
 
     companion object {

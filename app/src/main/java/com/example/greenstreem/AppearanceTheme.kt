@@ -1,13 +1,14 @@
 package com.example.greenstreem
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
-import androidx.core.graphics.ColorUtils
+import androidx.appcompat.widget.SwitchCompat
 
 object AppearanceTheme {
     private const val KEY_ACCENT = "appearance_accent"
@@ -51,12 +52,11 @@ object AppearanceTheme {
 
     fun settingsCardBackground(context: Context): StateListDrawable {
         val accent = accentColor(context)
-        val activeOutline = if (ColorUtils.calculateLuminance(accent) > 0.42) Color.BLACK else Color.WHITE
         val active = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = context.dp(8).toFloat()
-            setColor(accent)
-            setStroke(context.dp(2), activeOutline)
+            setColor(Color.parseColor("#1C252E"))
+            setStroke(context.dp(2), accent)
         }
         val normal = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -72,9 +72,29 @@ object AppearanceTheme {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun settingsCardTextColor(context: Context, selected: Boolean): Int {
-        if (!selected) return Color.WHITE
-        return if (ColorUtils.calculateLuminance(accentColor(context)) > 0.42) Color.BLACK else Color.WHITE
+        return Color.WHITE
+    }
+
+    fun selectedPosterCardBackground(context: Context, selected: Boolean): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(8).toFloat()
+            setColor(Color.parseColor("#1F262F"))
+            if (selected) setStroke(context.dp(2), accentColor(context))
+            else setStroke(context.dp(1), Color.TRANSPARENT)
+        }
+    }
+
+    fun tintSwitch(switch: SwitchCompat) {
+        val accent = accentColor(switch.context)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        switch.thumbTintList = ColorStateList(states, intArrayOf(accent, Color.LTGRAY))
+        switch.trackTintList = ColorStateList(
+            states,
+            intArrayOf(Color.argb(112, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.DKGRAY)
+        )
     }
 
     fun epgProgramBackground(context: Context): StateListDrawable {

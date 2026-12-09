@@ -10,7 +10,6 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -47,6 +46,14 @@ class ManualChannelSortingActivity : AppCompatActivity() {
         title.text = "Manual Channel Sorting"
         btnPrimary.text = "Change Group"
         btnSecondary.visibility = View.GONE
+        btnPrimary.apply {
+            backgroundTintList = null
+            background = AppearanceTheme.settingsCardBackground(this@ManualChannelSortingActivity)
+            setTextColor(AppearanceTheme.settingsCardTextColor(this@ManualChannelSortingActivity, false))
+            setOnFocusChangeListener { _, focused ->
+                setTextColor(AppearanceTheme.settingsCardTextColor(this@ManualChannelSortingActivity, focused))
+            }
+        }
 
         rvChannels = findViewById(R.id.rvGroups)
         rvChannels.layoutManager = LinearLayoutManager(this)
@@ -225,6 +232,9 @@ class ManualChannelSortingActivity : AppCompatActivity() {
             val numberPrefix = item.number?.let { "$it. " } ?: ""
             holder.tvName.text = numberPrefix + ChannelNameFormatter.format(holder.itemView.context, item.name)
             holder.itemView.isFocusable = true
+            holder.itemView.setOnFocusChangeListener { _, _ ->
+                updateBackground(holder, holder.bindingAdapterPosition)
+            }
             updateBackground(holder, position)
 
             holder.itemView.setOnKeyListener { _, keyCode, event ->
@@ -281,13 +291,12 @@ class ManualChannelSortingActivity : AppCompatActivity() {
         }
 
         private fun updateBackground(holder: ViewHolder, position: Int) {
-            if (position == grabbedPosition) {
-                holder.itemView.setBackgroundColor(
-                    ContextCompat.getColor(holder.itemView.context, R.color.tivimate_accent_green)
-                )
-            } else {
-                holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
-            }
+            val grabbed = position == grabbedPosition
+            holder.itemView.isSelected = grabbed
+            holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
+            holder.tvName.setTextColor(
+                AppearanceTheme.settingsCardTextColor(holder.itemView.context, grabbed || holder.itemView.hasFocus())
+            )
         }
 
         override fun getItemCount(): Int = items.size

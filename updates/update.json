@@ -1,6 +1,6 @@
 {
-  "versionCode": 124,
-  "versionName": "1.9.88",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/0a90245/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Recording playback is improved: seeking and the progress bar work more reliably on long transport-stream recordings. Casting a recording now identifies the selected recording correctly, uses its actual format, and retries a TV connection automatically. Includes GreenStreem Client and Server recording management improvements."
+  "versionCode": 129,
+  "versionName": "1.9.93",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/main/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Settings now fit portrait screens. Focused cards follow your chosen accent color with clear spacing and subtle outlines so switches stay visible. Changing live channels starts playback without a false pause message."
 }

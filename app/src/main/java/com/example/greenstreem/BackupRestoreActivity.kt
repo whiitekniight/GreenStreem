@@ -280,7 +280,14 @@ class BackupRestoreActivity : AppCompatActivity() {
             val actionable = row !is Row.Info
             holder.itemView.isFocusable = actionable
             holder.itemView.isClickable = actionable
-            holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
+            holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
+            holder.text.setTextColor(
+                AppearanceTheme.settingsCardTextColor(holder.itemView.context, holder.itemView.hasFocus())
+            )
+            holder.toggle?.let { AppearanceTheme.tintSwitch(it) }
+            holder.itemView.setOnFocusChangeListener { view, hasFocus ->
+                holder.text.setTextColor(AppearanceTheme.settingsCardTextColor(view.context, hasFocus))
+            }
             holder.itemView.setPadding(32, 24, 32, 24)
             holder.itemView.setOnClickListener(if (actionable) android.view.View.OnClickListener { onClickIndex(position) } else null)
             holder.toggle?.isChecked = (row as? Row.Toggle)?.checked == true

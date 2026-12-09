@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -178,6 +177,7 @@ class GroupSortingActivity : AppCompatActivity() {
             holder.tvName.text = item.name
             holder.itemView.isFocusable = true
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
+                updateBackground(holder, holder.bindingAdapterPosition)
                 if (hasFocus) {
                     val currentPosition = holder.bindingAdapterPosition
                     if (currentPosition != RecyclerView.NO_POSITION) onFocused(currentPosition)
@@ -257,11 +257,12 @@ class GroupSortingActivity : AppCompatActivity() {
         }
 
         private fun updateBackground(holder: ViewHolder, position: Int) {
-            if (position == grabbedPosition) {
-                holder.itemView.setBackgroundColor(ContextCompat.getColor(holder.itemView.context, R.color.tivimate_accent_green))
-            } else {
-                holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
-            }
+            val grabbed = position == grabbedPosition
+            holder.itemView.isSelected = grabbed
+            holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
+            holder.tvName.setTextColor(
+                AppearanceTheme.settingsCardTextColor(holder.itemView.context, grabbed || holder.itemView.hasFocus())
+            )
         }
 
         override fun getItemCount() = items.size

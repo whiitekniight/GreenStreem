@@ -54,7 +54,9 @@ class SimpleSettingsAdapter(
         val item = items[position]
         val toggleState = parseToggle(item)
         holder.text.text = toggleState?.first ?: item
-        holder.text.setTextColor(android.graphics.Color.WHITE)
+        holder.text.setTextColor(
+            AppearanceTheme.settingsCardTextColor(holder.itemView.context, holder.itemView.hasFocus())
+        )
         holder.text.textSize = 18f
         val loading = item.contains(": Updating", ignoreCase = true)
         holder.progress?.visibility = if (loading) View.VISIBLE else View.GONE
@@ -64,8 +66,12 @@ class SimpleSettingsAdapter(
         holder.itemView.scaleX = 1f
         holder.itemView.scaleY = 1f
         holder.itemView.isFocusable = true
-        holder.itemView.background = AppearanceTheme.buttonBackground(holder.itemView.context)
+        holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
+        holder.toggle?.let { AppearanceTheme.tintSwitch(it) }
         holder.itemView.setPadding(32, 24, 32, 24)
+        holder.itemView.setOnFocusChangeListener { view, hasFocus ->
+            holder.text.setTextColor(AppearanceTheme.settingsCardTextColor(view.context, hasFocus))
+        }
         
         holder.itemView.setOnClickListener { onClick(item) }
         

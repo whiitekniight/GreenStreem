@@ -8291,10 +8291,10 @@ class MainActivity : FragmentActivity() {
     private fun displayModeRowBackground(selected: Boolean): GradientDrawable {
         return GradientDrawable().apply {
             cornerRadius = resources.displayMetrics.density * 8f
-            setColor(if (selected) AppearanceTheme.accentColor(this@MainActivity) else Color.rgb(25, 30, 38))
+            setColor(Color.rgb(25, 30, 38))
             setStroke(
-                (if (selected) 3 else 1) * resources.displayMetrics.density.toInt().coerceAtLeast(1),
-                if (selected) Color.WHITE else Color.rgb(70, 78, 88)
+                (if (selected) 2 else 1) * resources.displayMetrics.density.toInt().coerceAtLeast(1),
+                if (selected) AppearanceTheme.accentColor(this@MainActivity) else Color.rgb(70, 78, 88)
             )
         }
     }
@@ -8314,9 +8314,9 @@ class MainActivity : FragmentActivity() {
                 val title = view.findViewById<TextView>(R.id.tvDisplayModeTitle)
                 val description = view.findViewById<TextView>(R.id.tvDisplayModeDescription)
                 title.text = if (selected) "SELECTED  ${choice.title}" else choice.title
-                title.setTextColor(if (selected) Color.BLACK else Color.WHITE)
+                title.setTextColor(Color.WHITE)
                 description.text = choice.description
-                description.setTextColor(if (selected) Color.rgb(8, 18, 16) else Color.rgb(176, 186, 198))
+                description.setTextColor(Color.rgb(176, 186, 198))
                 return view
             }
         }
