@@ -166,6 +166,7 @@ class MainActivity : FragmentActivity() {
     private var vodFailureDialog: AlertDialog? = null
     private var livePauseJob: Job? = null
     private var usingLivePause = false
+    private var livePauseActivationRequested = false
     private var playbackSession: android.media.session.MediaSession? = null
 
     private fun setupPlaybackSession() {
@@ -208,46 +209,64 @@ class MainActivity : FragmentActivity() {
 
     private fun prepareLiveWithPause(url: String, title: String) {
         livePauseJob?.cancel()
+        livePauseJob=null
         usingLivePause=false
+        livePauseActivationRequested=false
+        LivePauseService.stop(this)
         val currentPlayer=player ?: return
-        // Start the selected channel immediately. Building the optional rolling
-        // pause buffer must never hold channel changes behind a spinner.
         showLivePausePreparing(false)
         currentPlayer.setMediaItem(createLiveMediaItem(url))
         currentPlayer.prepare()
         currentPlayer.play()
-        val enabled=getSharedPreferences("iptv_prefs",MODE_PRIVATE).getBoolean("live_pause_30_minutes",true)
-        if(!enabled || tvCasting.isCasting) {
-            LivePauseService.stop(this)
+
+        // Keep normal channel changes on one direct stream. Start the extra
+        // rolling-buffer request only if the viewer presses Pause.
+    }
+
+    private fun startLivePauseBuffer(url: String, title: String) {
+        if(livePauseJob?.isActive==true) {
+            livePauseActivationRequested=true
             return
         }
         try {
             LivePauseService.begin(this,url,title,IPTV_PLAYER_HEADERS+("User-Agent" to IPTV_PLAYER_USER_AGENT))
         } catch (_: Exception) {
             LivePauseService.stop(this)
+            livePauseActivationRequested=false
             return
         }
+        livePauseActivationRequested=true
         livePauseJob=lifecycleScope.launch {
             val deadline=System.currentTimeMillis()+25_000L
             while(currentLivePlaybackUrl==url && System.currentTimeMillis()<deadline && LivePauseService.readyUrl(url)==null && LivePauseService.problem(url)==null) delay(150)
-            if(currentLivePlaybackUrl!=url)return@launch
+            if(currentLivePlaybackUrl!=url || !livePauseActivationRequested)return@launch
             val local=LivePauseService.readyUrl(url)
-            usingLivePause=local!=null
             if(local==null) {
                 LivePauseService.stop(this@MainActivity)
-                // Some providers do not expose a stream the rolling buffer can
-                // read. Keep the already-playing direct stream and stay quiet;
-                // this is an optional feature, not a channel playback failure.
+                livePauseActivationRequested=false
+                Toast.makeText(this@MainActivity,"Live pause is unavailable for this channel.",Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            val wasPlaying=player?.playWhenReady==true
-            player?.setMediaItem(createLiveMediaItem(local));player?.prepare()
-            val paused=LivePauseService.pausedAtSeconds
-            if(paused!=null && usingLivePause) {
-                player?.seekTo(((paused-LivePauseService.buffer!!.earliestSeconds())*1000).toLong().coerceAtLeast(0L))
-                player?.pause()
-            } else if(wasPlaying) player?.play() else player?.pause()
+            if(player?.playWhenReady==false) activateLivePauseBuffer(url,local)
         }
+    }
+
+    private fun activateLivePauseBuffer(url: String, localUrl: String) {
+        val currentPlayer=player ?: return
+        val buffer=LivePauseService.buffer ?: return
+        if(currentLivePlaybackUrl!=url || currentPlayer.playWhenReady || tvCasting.isCasting) return
+        livePauseActivationRequested=false
+        usingLivePause=true
+        val pausedAt=buffer.totalSeconds
+        LivePauseService.pausedAtSeconds=pausedAt
+        resetAudioSelectionForNewMedia()
+        currentPlayer.setMediaItem(createLiveMediaItem(localUrl))
+        currentPlayer.prepare()
+        currentPlayer.seekTo(((pausedAt-buffer.earliestSeconds())*1000).toLong().coerceAtLeast(0L))
+        currentPlayer.pause()
+        refreshMovieControls()
+        showLivePauseHelpOnce()
+        updatePlaybackSession()
     }
     private var currentAspectRatioMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
     private var currentDisplayModeId = "full"
@@ -2392,20 +2411,34 @@ class MainActivity : FragmentActivity() {
             currentPlayer.pause()
             if(usingLivePause) {
                 LivePauseService.pausedAtSeconds=(LivePauseService.buffer?.earliestSeconds() ?: 0.0)+currentPlayer.currentPosition/1000.0
-                val prefs=getSharedPreferences("iptv_prefs",MODE_PRIVATE)
-                if(!prefs.getBoolean("live_pause_help_seen",false)) {
-                    prefs.edit().putBoolean("live_pause_help_seen",true).apply()
-                    AlertDialog.Builder(this).setTitle("About live pause").setMessage(LivePauseService.HELP).setPositiveButton("Got it",null).show()
-                }
+                showLivePauseHelpOnce()
+            } else if(currentLivePlaybackUrl!=null &&
+                getSharedPreferences("iptv_prefs",MODE_PRIVATE).getBoolean("live_pause_30_minutes",true) &&
+                !tvCasting.isCasting
+            ) {
+                startLivePauseBuffer(currentLivePlaybackUrl!!,currentChannel?.name.orEmpty())
             }
             showMovieControls(focusControls = false)
         } else {
+            if(!usingLivePause && livePauseJob?.isActive==true) {
+                livePauseJob?.cancel()
+                livePauseJob=null
+                livePauseActivationRequested=false
+                LivePauseService.stop(this)
+            }
             LivePauseService.pausedAtSeconds=null
             if(currentPlayer.playbackState==Player.STATE_IDLE && currentLivePlaybackUrl!=null) currentPlayer.prepare()
             currentPlayer.play()
             hideMovieControls()
         }
         updatePlaybackSession()
+    }
+
+    private fun showLivePauseHelpOnce() {
+        val prefs=getSharedPreferences("iptv_prefs",MODE_PRIVATE)
+        if(prefs.getBoolean("live_pause_help_seen",false))return
+        prefs.edit().putBoolean("live_pause_help_seen",true).apply()
+        AlertDialog.Builder(this).setTitle("About live pause").setMessage(LivePauseService.HELP).setPositiveButton("Got it",null).show()
     }
 
     private fun seekMovieBy(deltaMs: Long, focusControls: Boolean = false) {
