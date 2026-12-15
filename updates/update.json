@@ -1,6 +1,6 @@
 {
-  "versionCode": 130,
-  "versionName": "1.9.94",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/dc695b706e3775351eaccd4743c00b443f66e7d5/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Faster live channel changes; the pause buffer now starts when you pause live TV. Includes recent playback, casting, recording, and interface improvements."
+  "versionCode": 132,
+  "versionName": "1.9.96",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/df4afe4a0290dbc848a3d4a3f142fb4d2d358cc8/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Guide focus now follows the selected card without filling playing channels. Search and movie posters fit portrait screens. About now includes release notes, support, and licenses."
 }
