@@ -106,7 +106,12 @@ class SearchActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.etSearch)
         rvResults = findViewById(R.id.rvSearchResults)
         
-        val layoutManager = GridLayoutManager(this, 6)
+        val widthDp = resources.configuration.screenWidthDp
+        val spanCount = if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) 6
+        else ((widthDp - 80) / 125).coerceIn(2, 6)
+        searchAdapter.spanCount = spanCount
+        val layoutManager = GridLayoutManager(this, spanCount)
         layoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int {
                 return when (searchAdapter.getItemViewType(position)) {
@@ -114,7 +119,7 @@ class SearchActivity : AppCompatActivity() {
                     GlobalSearchAdapter.TYPE_RECENT_QUERY,
                     GlobalSearchAdapter.TYPE_RECENT_CLEAR,
                     GlobalSearchAdapter.TYPE_CHANNEL,
-                    GlobalSearchAdapter.TYPE_PROGRAM -> 6
+                    GlobalSearchAdapter.TYPE_PROGRAM -> layoutManager.spanCount
                     else -> 1
                 }
             }
@@ -1136,9 +1141,10 @@ class SearchActivity : AppCompatActivity() {
             const val TYPE_RECENT_QUERY = 4
             const val TYPE_RECENT_CLEAR = 5
             const val TYPE_PROGRAM = 6
-            private const val SEARCH_GRID_SPAN_COUNT = 6
+
         }
 
+        var spanCount: Int = 6
         private var items: List<Any> = emptyList()
 
         fun hasFocusableItems(): Boolean = firstFocusablePosition() != RecyclerView.NO_POSITION
@@ -1199,8 +1205,8 @@ class SearchActivity : AppCompatActivity() {
                 ?.minus(1)
                 ?: items.lastIndex
             val sectionOffset = position - sectionStart
-            val column = sectionOffset % SEARCH_GRID_SPAN_COUNT
-            val sameSectionTarget = position + if (down) SEARCH_GRID_SPAN_COUNT else -SEARCH_GRID_SPAN_COUNT
+            val column = sectionOffset % spanCount
+            val sameSectionTarget = position + if (down) spanCount else -spanCount
             if (sameSectionTarget in sectionStart..sectionEnd) return sameSectionTarget
 
             val adjacentStart: Int
@@ -1223,7 +1229,7 @@ class SearchActivity : AppCompatActivity() {
             return if (down) {
                 (adjacentStart + column).coerceAtMost(adjacentEnd)
             } else {
-                val lastRowStart = adjacentStart + ((adjacentEnd - adjacentStart) / SEARCH_GRID_SPAN_COUNT) * SEARCH_GRID_SPAN_COUNT
+                val lastRowStart = adjacentStart + ((adjacentEnd - adjacentStart) / spanCount) * spanCount
                 (lastRowStart + column).coerceAtMost(adjacentEnd)
             }
         }
@@ -1364,7 +1370,12 @@ class SearchActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             val item = items[position]
             holder.itemView.isFocusable = true
-            holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
+            if (isPosterItem(item)) {
+                holder.itemView.background = null
+                holder.itemView.foreground = AppearanceTheme.posterBackground(holder.itemView.context)
+            } else {
+                holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
+            }
             holder.itemView.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP)

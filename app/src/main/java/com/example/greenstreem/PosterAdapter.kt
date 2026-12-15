@@ -56,6 +56,11 @@ class PosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false)
+        if ((parent as? RecyclerView)?.layoutManager !is androidx.recyclerview.widget.GridLayoutManager) {
+            v.layoutParams = (v.layoutParams as RecyclerView.LayoutParams).apply {
+                width = (124 * parent.resources.displayMetrics.density).toInt()
+            }
+        }
         return VH(v)
     }
 

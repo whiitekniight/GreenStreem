@@ -335,15 +335,12 @@ class EpgRowAdapter(
 
     private fun applyChannelFocusStyle(holder: VH, focused: Boolean) {
         val accent = AppearanceTheme.accentColor(holder.itemView.context)
-        val playing = holder.boundChannelId != null && holder.boundChannelId == currentPlayingChannelId
-        holder.tvName.setTextColor(if (focused || playing) accent else Color.WHITE)
+        holder.tvName.setTextColor(Color.WHITE)
         holder.tvName.ellipsize = if (focused) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
         holder.tvName.marqueeRepeatLimit = if (focused) -1 else 0
         holder.tvName.isSelected = focused
         holder.itemView.isSelected = focused
-        holder.channelInfo.background = if (playing) GradientDrawable().apply {
-            setColor(Color.argb(60, Color.red(accent), Color.green(accent), Color.blue(accent)))
-        } else null
+        holder.channelInfo.background = null
 
         val pad = if (focused) holder.itemView.context.dp(2) else 0
         holder.ivLogo.setPadding(pad, pad, pad, pad)
@@ -504,7 +501,7 @@ class EpgRowAdapter(
             ?: inflater.inflate(R.layout.item_epg_program, container, false)
         view.animate().cancel()
         view.scaleX = 1f
-        view.scaleY = if (view.isFocused) 1.04f else 1f
+        view.scaleY = 1f
         view.elevation = if (view.isFocused) 6f else 0f
         val tvTitle = view.findViewById<TextView>(R.id.tvProgramTitle)
         view.tag=title to listing
@@ -537,7 +534,7 @@ class EpgRowAdapter(
         view.setOnFocusChangeListener { _, hasFocus ->
             applyProgramFocusStyle(view, hasFocus)
             if (hasFocus) {
-                view.animate().scaleX(1.0f).scaleY(1.04f).setDuration(120).start()
+                view.animate().cancel()
                 view.elevation = 6f
                 val rv = container.parent?.parent?.parent as? RecyclerView
                 val rowView = container.parent?.parent as? View
@@ -557,23 +554,16 @@ class EpgRowAdapter(
     }
 
     private fun applyProgramFocusStyle(view: View, focused: Boolean) {
-        val shouldHighlight = focused || view.isFocused
-        val listing = (view.tag as? Pair<*, *>)?.second as? XtreamEpgListing
-        val now = System.currentTimeMillis() / 1000L
-        val playing = view.getTag(R.id.ivNowPlayingIndicator) == currentPlayingChannelId &&
-            currentPlayingChannelId != null &&
-            (listing == null || now >= listing.startTimestamp && now < listing.stopTimestamp)
-        view.isSelected = shouldHighlight
-        if (!shouldHighlight && !playing) {
+        view.isSelected = focused
+        if (!focused) {
             view.background = AppearanceTheme.epgProgramBackground(view.context)
             return
         }
-        val accent = AppearanceTheme.accentColor(view.context)
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = view.context.dp(4).toFloat()
-            setColor(Color.argb(if (playing) 90 else 0, Color.red(accent), Color.green(accent), Color.blue(accent)))
-            setStroke(view.context.dp(if (shouldHighlight) 2 else 1), if (shouldHighlight) accent else Color.TRANSPARENT)
+            setColor(Color.parseColor("#242424"))
+            setStroke(view.context.dp(2), AppearanceTheme.accentColor(view.context))
         }
     }
 

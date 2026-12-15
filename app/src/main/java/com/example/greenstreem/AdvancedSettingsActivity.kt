@@ -31,12 +31,16 @@ class AdvancedSettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        section = Section.from(intent.getStringExtra(EXTRA_SECTION))
+        if (section == Section.ABOUT) {
+            AboutScreen.show(this)
+            return
+        }
         setContentView(R.layout.activity_playlist_settings)
         ScreenBack.install(this)
 
         prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
         PlayBillingManager.start(this)
-        section = Section.from(intent.getStringExtra(EXTRA_SECTION))
         if (!section.isFree && !ProFeatureGate.require(this, "${section.title} are available in GreenStreem Pro.")) {
             return
         }
