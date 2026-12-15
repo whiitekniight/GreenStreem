@@ -288,10 +288,9 @@ class AdvancedSettingsActivity : AppCompatActivity() {
     private fun showAppVersion() {
         val pInfo = packageManager.getPackageInfo(packageName, 0)
         val versionName = pInfo.versionName ?: "unknown"
-        val versionCode = pInfo.longVersionCode
         AlertDialog.Builder(this)
             .setTitle("App version")
-            .setMessage("GreenStreem\nVersion $versionName ($versionCode)")
+            .setMessage("GreenStreem\nVersion $versionName")
             .setPositiveButton("OK", null)
             .show()
     }

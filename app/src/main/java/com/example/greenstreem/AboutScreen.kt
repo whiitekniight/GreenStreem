@@ -64,13 +64,13 @@ internal object AboutScreen {
         }
         val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(ImageView(activity).apply {
-            setImageResource(R.mipmap.ic_launcher)
+            setImageResource(R.drawable.greenstreem_logo)
             contentDescription = null
         }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(16) })
         val identity = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         identity.addView(label("GreenStreem", 26f, Color.WHITE, true))
         val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
-        identity.addView(label("IPTV Player · Version ${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})", 15f, 0xffc5d0da.toInt()))
+        identity.addView(label("IPTV Player · Version ${info.versionName}", 15f, 0xffc5d0da.toInt()))
         header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(header)
         heading("Release notes")

@@ -8,6 +8,10 @@ Keep this list until the corresponding Play release is uploaded and reviewed. Cu
 - Search and movie poster grids size cards to the available width in portrait and landscape.
 - About shows the app version, release notes, project details, support contact, and open source license links.
 
+## Additional candidate from customer 1.9.97
+
+- Replace the Android launcher placeholder in Settings and About with the GreenStreem logo and remove the internal version code from user-facing version text.
+
 ## Before the next Play upload
 
 - Compare this list and the customer release notes with the last published Play version in Play Console. Add any earlier shared fixes still missing there.

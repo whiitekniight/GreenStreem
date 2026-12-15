@@ -56,7 +56,7 @@ class SettingsActivity : AppCompatActivity() {
                 add(SettingItem("Updates", "Check for new GreenStreem versions.", android.R.drawable.stat_sys_download_done))
             }
             add(SettingItem("Maintenance", "Backup, restore, and maintenance tools.", android.R.drawable.ic_menu_manage))
-            add(SettingItem("About", "Version, release notes, support, and licenses.", android.R.drawable.ic_menu_info_details))
+            add(SettingItem("About", "Version, release notes, support, and licenses.", R.drawable.greenstreem_logo))
         }
     }
 
@@ -194,7 +194,8 @@ class SettingsActivity : AppCompatActivity() {
         ivDetailIcon.setImageResource(item.iconRes)
         ImageViewCompat.setImageTintList(
             ivDetailIcon,
-            android.content.res.ColorStateList.valueOf(AppearanceTheme.accentColor(this))
+            if (item.title == "About") null
+            else android.content.res.ColorStateList.valueOf(AppearanceTheme.accentColor(this))
         )
     }
 
