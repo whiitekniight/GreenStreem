@@ -1,6 +1,6 @@
 {
-  "versionCode": 132,
-  "versionName": "1.9.96",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/df4afe4a0290dbc848a3d4a3f142fb4d2d358cc8/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Guide focus now follows the selected card without filling playing channels. Search and movie posters fit portrait screens. About now includes release notes, support, and licenses."
+  "versionCode": 133,
+  "versionName": "1.9.97",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/89cd7ed47567678bd37166f0d24017cec2829fff/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Settings and About now use the correct GreenStreem logo. Version information is simpler. The guide focus and portrait poster layout fixes are included."
 }
