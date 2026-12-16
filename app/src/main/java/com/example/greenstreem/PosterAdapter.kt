@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import android.text.TextUtils
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
@@ -29,8 +31,14 @@ class PosterAdapter(
         .override(320, 480)
         .centerCrop()
         .dontAnimate()
+    private val touchPosterOptions = RequestOptions()
+        .format(DecodeFormat.PREFER_ARGB_8888)
+        .diskCacheStrategy(DiskCacheStrategy.ALL)
+        .override(320, 480)
+        .dontTransform()
+        .dontAnimate()
 
-    class VH(v: View) : RecyclerView.ViewHolder(v) {
+    class VH(v: View, val phoneGrid: Boolean) : RecyclerView.ViewHolder(v) {
         val ivPoster: ImageView = v.findViewById(R.id.ivPoster)
         val tvTitle: TextView = v.findViewById(R.id.tvPosterTitle)
     }
@@ -47,6 +55,10 @@ class PosterAdapter(
 
     fun getItemAt(position: Int): Any? = items.getOrNull(position)
 
+    fun refreshForConfigurationChange() {
+        notifyDataSetChanged()
+    }
+
     fun updateVodPoster(streamId: Int, imageUrl: String?) {
         val cleanUrl = imageUrl?.takeIf { it.isNotBlank() } ?: return
         moviePosterOverrides[streamId] = cleanUrl
@@ -56,17 +68,39 @@ class PosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false)
-        if ((parent as? RecyclerView)?.layoutManager !is androidx.recyclerview.widget.GridLayoutManager) {
-            v.layoutParams = (v.layoutParams as RecyclerView.LayoutParams).apply {
-                width = (124 * parent.resources.displayMetrics.density).toInt()
-            }
+        val touchDevice = parent.context.packageManager.hasSystemFeature("android.hardware.touchscreen") &&
+            !parent.context.packageManager.hasSystemFeature("android.software.leanback")
+        val gridLayout = (parent as? RecyclerView)?.layoutManager is GridLayoutManager
+        if (!gridLayout) {
+            v.layoutParams.width = (124 * parent.resources.displayMetrics.density).toInt()
         }
-        return VH(v)
+        return VH(v, touchDevice && gridLayout)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
-        
+        val touchDevice = holder.itemView.context.packageManager.hasSystemFeature("android.hardware.touchscreen") &&
+            !holder.itemView.context.packageManager.hasSystemFeature("android.software.leanback")
+        if (holder.phoneGrid) {
+            val resources = holder.itemView.resources
+            val density = resources.displayMetrics.density
+            val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val cardHeightDp = if (landscape) 142 else 185
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply {
+                height = (cardHeightDp * density).toInt()
+            }
+            val titleParams = holder.tvTitle.layoutParams as ConstraintLayout.LayoutParams
+            val imageTopMargin = (holder.ivPoster.layoutParams as ConstraintLayout.LayoutParams).topMargin
+            val coverHeight = holder.itemView.layoutParams.height - titleParams.height -
+                titleParams.bottomMargin - imageTopMargin
+            holder.tvTitle.layoutParams = titleParams.apply {
+                width = 0
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                matchConstraintMaxWidth = coverHeight * 2 / 3
+            }
+        }
+
         val title: String
         val imageUrl: String?
         
@@ -95,12 +129,15 @@ class PosterAdapter(
             ellipsize = TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
             setHorizontallyScrolling(true)
-            isSelected = holder.itemView.hasFocus()
+            if (touchDevice) textSize = 10f
+            isSelected = touchDevice || holder.itemView.hasFocus()
         }
+        holder.ivPoster.scaleType =
+            if (touchDevice) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         Glide.with(holder.itemView.context)
             .load(imageUrl)
             .placeholder(android.R.drawable.ic_menu_report_image)
-            .apply(posterOptions)
+            .apply(if (touchDevice) touchPosterOptions else posterOptions)
             .into(holder.ivPoster)
 
         holder.itemView.isFocusable = true
@@ -136,7 +173,7 @@ class PosterAdapter(
                     getItemAt(pos)?.let { currentItem -> onFocus(currentItem, pos) }
                 }
             } else {
-                holder.tvTitle.isSelected = false
+                holder.tvTitle.isSelected = touchDevice
                 holder.itemView.alpha = 0.92f
                 holder.itemView.animate().cancel()
                 holder.itemView.scaleX = 1f

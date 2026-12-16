@@ -26,6 +26,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListAdapter
@@ -111,7 +112,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var vVodBackdropFeather: View
     private lateinit var vVodBackdropShade: View
     private lateinit var topInfo: View
-    private lateinit var libraryInfoPanel: View
+    private lateinit var libraryInfoPanel: ScrollView
     private lateinit var mainContentArea: View
     private lateinit var zapBar: View
     private lateinit var ivZapPrev: ImageView
@@ -2869,22 +2870,30 @@ class MainActivity : FragmentActivity() {
         val libraryMode = currentMode != ContentMode.LIVE_TV
         val liveGroupRailVisible = currentMode == ContentMode.LIVE_TV &&
             (currentState == UiState.CATEGORIES || currentState == UiState.NAV_RAIL)
-        val compactLibraryMode = libraryMode && !isTvUiMode()
-        val categoryWidth = dp(if (isTvUiMode()) 280 else 300)
+        // Touch devices need the compact library layout even when the user has
+        // selected TV-style navigation for a remote or landscape use.
+        val compactLibraryMode = libraryMode && isTouchscreenPhone()
+        val compactLandscapeLibraryMode = compactLibraryMode &&
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val compactPortraitLibraryMode = compactLibraryMode &&
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val categoryWidth = when {
+            compactPortraitLibraryMode -> dp(150)
+            compactLandscapeLibraryMode -> dp(180)
+            isTvUiMode() -> dp(280)
+            else -> dp(300)
+        }
         val liveCategoryWidth = categoryDefaultWidthPx.takeIf { it > 0 } ?: dp(180)
         val topHeight = if (libraryMode && vodInlineActionsActive) {
             (resources.displayMetrics.heightPixels - dp(28)).coerceAtLeast(dp(420))
         } else if (libraryMode) {
-        if (compactLibraryMode) {
-            if (currentState == UiState.EPG_GRID) {
-                (resources.displayMetrics.heightPixels * 0.31f).toInt().coerceIn(dp(150), dp(210))
-            } else {
-                (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceIn(dp(170), dp(240))
-            }
-            } else if (currentState == UiState.EPG_GRID) {
-                (resources.displayMetrics.heightPixels * 0.44f).toInt().coerceIn(dp(360), dp(480))
-            } else {
-                (resources.displayMetrics.heightPixels * 0.43f).toInt().coerceIn(dp(360), dp(480))
+            when {
+                compactLandscapeLibraryMode -> dp(156)
+                compactPortraitLibraryMode -> dp(244)
+                currentState == UiState.EPG_GRID ->
+                    (resources.displayMetrics.heightPixels * 0.44f).toInt().coerceIn(dp(360), dp(480))
+                else ->
+                    (resources.displayMetrics.heightPixels * 0.43f).toInt().coerceIn(dp(360), dp(480))
             }
         } else if (isTouchscreenPhone()) {
             // End the header at the preview's bottom, including its top inset.
@@ -2898,38 +2907,51 @@ class MainActivity : FragmentActivity() {
         } else {
             topInfoDefaultHeightPx.takeIf { it > 0 } ?: dp(160)
         }
-        applyInfoPanelConstraints(libraryMode)
+        val showLibraryArtwork = libraryMode &&
+            !(compactPortraitLibraryMode && currentState == UiState.CATEGORIES)
+        applyInfoPanelConstraints(libraryMode, showLibraryArtwork)
+        libraryInfoPanel.isVerticalScrollBarEnabled = compactLibraryMode
+        libraryInfoPanel.isScrollbarFadingEnabled = !compactLibraryMode
+        tvProgramDescription.movementMethod = if (compactLibraryMode) null else ScrollingMovementMethod.getInstance()
+        tvProgramDescription.isVerticalScrollBarEnabled = !compactLibraryMode
+        tvProgramDescription.layoutParams = (tvProgramDescription.layoutParams as LinearLayout.LayoutParams).apply {
+            height = if (compactLibraryMode) ViewGroup.LayoutParams.WRAP_CONTENT else 0
+            weight = if (compactLibraryMode) 0f else 1f
+        }
+        tvProgramTimeRange.maxLines = if (compactLibraryMode) Int.MAX_VALUE else 2
+        tvProgramTimeRange.ellipsize = if (compactLibraryMode) null else android.text.TextUtils.TruncateAt.END
+        findViewById<View>(R.id.programDurationSeparator).visibility =
+            if (compactLibraryMode) View.GONE else View.VISIBLE
+        if (!compactLibraryMode) libraryInfoPanel.scrollTo(0, 0)
         if (isTouchscreenPhone()) {
             topInfo.setPadding(topInfo.paddingLeft, topInfo.paddingTop,
                 topInfo.paddingRight, if (libraryMode) dp(10) else 0)
-            rvContent.setPadding(rvContent.paddingLeft, if (libraryMode) dp(12) else 0,
-                rvContent.paddingRight, if (libraryMode) dp(14) else 0)
+            rvContent.setPadding(rvContent.paddingLeft, if (libraryMode) dp(5) else 0,
+                rvContent.paddingRight, if (libraryMode) dp(8) else 0)
         }
         videoPreviewBox.visibility = if (libraryMode) View.GONE else View.VISIBLE
         previewPlayerView.visibility = if (libraryMode) View.GONE else View.VISIBLE
         ivVodPoster.visibility = View.GONE
-        ivVodBackdrop.visibility = if (libraryMode) View.VISIBLE else View.GONE
-        ivVodBackdrop.scaleType = if (compactLibraryMode) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.CENTER_CROP
-        vVodBackdropFeather.visibility = if (libraryMode) View.VISIBLE else View.GONE
-        vVodBackdropShade.visibility = if (libraryMode) View.VISIBLE else View.GONE
-        tvProgramDescription.maxLines = if (libraryMode) {
-        if (compactLibraryMode) {
-            if (currentState == UiState.EPG_GRID) 5 else 7
-        } else if (currentState == UiState.EPG_GRID) {
-                32
-            } else {
-                26
-            }
-        } else {
-            if (currentState == UiState.EPG_GRID || currentState == UiState.CATEGORIES) {
-                if (currentState == UiState.EPG_GRID) {
-                    if (isTvUiMode()) 7 else 5
-                } else {
-                    if (isTvUiMode()) 6 else 4
-                }
-            } else {
-                5
-            }
+        ivVodBackdrop.visibility = if (showLibraryArtwork) View.VISIBLE else View.GONE
+        ivVodBackdrop.scaleType = if (compactLibraryMode) ImageView.ScaleType.FIT_START else ImageView.ScaleType.CENTER_CROP
+        ivVodBackdrop.setBackgroundColor(if (compactLibraryMode) Color.TRANSPARENT else Color.BLACK)
+        vVodBackdropFeather.visibility = if (showLibraryArtwork && !compactLibraryMode) View.VISIBLE else View.GONE
+        vVodBackdropShade.visibility = if (showLibraryArtwork && !compactLibraryMode) View.VISIBLE else View.GONE
+        tvProgramDescription.maxLines = when {
+            compactLibraryMode -> Int.MAX_VALUE
+            libraryMode && currentState == UiState.EPG_GRID -> 32
+            libraryMode -> 26
+            currentState == UiState.EPG_GRID -> if (isTvUiMode()) 7 else 5
+            currentState == UiState.CATEGORIES -> if (isTvUiMode()) 6 else 4
+            else -> 5
+        }
+        tvProgramTitleLarge.maxLines = if (compactLibraryMode) Int.MAX_VALUE else 3
+        tvProgramTitleLarge.ellipsize = if (compactLibraryMode) null else android.text.TextUtils.TruncateAt.END
+        tvProgramTitleLarge.textSize = if (compactLibraryMode) 18f else 20f
+        tvProgramDescription.textSize = 12f
+        tvLibraryCategoryCount.textSize = if (compactLibraryMode) 13f else 18f
+        tvLibraryCategoryCount.layoutParams = tvLibraryCategoryCount.layoutParams.apply {
+            height = dp(if (compactLibraryMode) 22 else 28)
         }
         pbProgramProgress?.visibility = View.GONE
         topInfo.layoutParams = (topInfo.layoutParams as ConstraintLayout.LayoutParams).apply {
@@ -2940,6 +2962,11 @@ class MainActivity : FragmentActivity() {
                 liveCategoryWidth
             } else {
                 0
+            }
+        }
+        findViewById<View>(R.id.vodBackdropGuide)?.let { guide ->
+            guide.layoutParams = (guide.layoutParams as ConstraintLayout.LayoutParams).apply {
+                guidePercent = if (compactLibraryMode) 0.78f else 0.46f
             }
         }
         rvCategories.layoutParams = rvCategories.layoutParams.apply {
@@ -2956,8 +2983,12 @@ class MainActivity : FragmentActivity() {
         }
         mainContentArea.visibility = if (libraryMode && vodInlineActionsActive) View.GONE else View.VISIBLE
         libraryGridRestTopPx = if (libraryMode && !vodInlineActionsActive) {
-            // Leave the category/grid heading above the clipped poster viewport.
-            (topHeight - dp(96)).coerceAtLeast(0)
+            if (compactLibraryMode) {
+                topHeight
+            } else {
+                // Leave the category/grid heading above the clipped poster viewport.
+                (topHeight - dp(96)).coerceAtLeast(0)
+            }
         } else {
             0
         }
@@ -3003,14 +3034,14 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun applyInfoPanelConstraints(libraryMode: Boolean) {
+    private fun applyInfoPanelConstraints(libraryMode: Boolean, showLibraryArtwork: Boolean) {
         libraryInfoPanel.layoutParams = (libraryInfoPanel.layoutParams as ConstraintLayout.LayoutParams).apply {
             if (libraryMode) {
                 startToEnd = R.id.videoPreviewBox
-                endToStart = R.id.vodBackdropGuide
-                endToEnd = ConstraintLayout.LayoutParams.UNSET
+                endToStart = if (showLibraryArtwork) R.id.vodBackdropGuide else ConstraintLayout.LayoutParams.UNSET
+                endToEnd = if (showLibraryArtwork) ConstraintLayout.LayoutParams.UNSET else ConstraintLayout.LayoutParams.PARENT_ID
                 marginStart = dp(14)
-                marginEnd = dp(18)
+                marginEnd = if (isTouchscreenPhone()) dp(10) else dp(18)
             } else {
                 startToEnd = R.id.videoPreviewBox
                 endToStart = ConstraintLayout.LayoutParams.UNSET
@@ -4663,7 +4694,7 @@ class MainActivity : FragmentActivity() {
         lastGridPosition = position
         updateVodInfo(item)
         selectedPosterKey = key
-        scrollPosterRowTo(position, requestFocus = false)
+        if (!isTouchscreenPhone()) scrollPosterRowTo(position, requestFocus = false)
         if (!isTvUiMode() && !wasSelected) {
             return
         }
@@ -4726,31 +4757,39 @@ class MainActivity : FragmentActivity() {
             is XtreamSeries -> item.name
             else -> "Details"
         }
-        content.addView(actionPanelTitle(title))
+        val phoneDetails = isTouchscreenPhone()
+        val detailContent = if (phoneDetails) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val details = this
+            val detailScroll = ScrollView(this@MainActivity).apply { addView(details) }
+            content.addView(detailScroll, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ))
+        } else content
+        detailContent.addView(actionPanelTitle(title).apply {
+            if (phoneDetails) maxLines = Int.MAX_VALUE
+        })
 
         val metaView = TextView(this).apply {
             text = if (item is XtreamSeries) "Series" else "Movie"
             setTextColor(Color.rgb(220, 228, 238))
             textSize = if (isTvUiMode()) 18f else 14f
-            maxLines = 2
+            maxLines = if (phoneDetails) Int.MAX_VALUE else 2
         }
-        content.addView(metaView)
+        detailContent.addView(metaView)
 
         val descriptionView = TextView(this).apply {
             text = "Loading details..."
             setTextColor(Color.WHITE)
             textSize = if (isTvUiMode()) 18f else 14f
             setPadding(0, dp(14), 0, dp(14))
-            maxLines = if (isTvUiMode()) 12 else 9
+            maxLines = if (phoneDetails) Int.MAX_VALUE else if (isTvUiMode()) 12 else 9
         }
-        content.addView(
-            descriptionView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        detailContent.addView(descriptionView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (phoneDetails) ViewGroup.LayoutParams.WRAP_CONTENT else 0,
+            if (phoneDetails) 0f else 1f
+        ))
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5309,6 +5348,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun updateVodInfo(item: Any) {
+        if (isTouchscreenPhone()) libraryInfoPanel.scrollTo(0, 0)
         vodInfoStartRunnable?.let { vodInfoHandler.removeCallbacks(it) }
         vodInfoStartRunnable = null
         vodInfoRunnable?.let { vodInfoHandler.removeCallbacks(it) }
@@ -5481,6 +5521,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun showBasicVodInfo(item: Any) {
+        if (isTouchscreenPhone()) libraryInfoPanel.scrollTo(0, 0)
         tvProgramDuration.text = ""
         updateLibraryPositionCount()
         when (item) {
@@ -7002,11 +7043,27 @@ class MainActivity : FragmentActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        if(::topInfo.isInitialized) updateLibraryHeaderChrome()
-        if(::rvContent.isInitialized) (rvContent.layoutManager as? GridLayoutManager)?.spanCount=calculatePosterSpanCount()
+        if (::topInfo.isInitialized) updateLibraryHeaderChrome()
+        if (::rvContent.isInitialized && rvContent.adapter === posterAdapter) {
+            val grid = rvContent.layoutManager as? GridLayoutManager
+            if (grid != null) {
+                val anchor = grid.findFirstCompletelyVisibleItemPosition()
+                    .takeIf { it != RecyclerView.NO_POSITION } ?: grid.findFirstVisibleItemPosition()
+                grid.spanCount = calculatePosterSpanCount()
+                if (isTouchscreenPhone() && anchor != RecyclerView.NO_POSITION) {
+                    grid.scrollToPositionWithOffset(anchor - anchor % grid.spanCount, 0)
+                }
+            }
+            posterAdapter.refreshForConfigurationChange()
+        }
     }
 
     private fun calculatePosterSpanCount(): Int {
+        if (isTouchscreenPhone()) {
+            val config = resources.configuration
+            if (config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) return 3
+            return (config.screenWidthDp / 98).coerceIn(4, 9)
+        }
         if (isTvUiMode()) return 7
         val widthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         return (widthDp / 150f).toInt().coerceIn(2, 8)
@@ -7018,7 +7075,7 @@ class MainActivity : FragmentActivity() {
         // Keep scrolled poster rows inside the grid so they cannot cover the
         // backdrop/details header. The smaller focus zoom fits inside row spacing.
         rvContent.clipChildren = true
-        rvContent.clipToPadding = currentMode == ContentMode.LIVE_TV
+        rvContent.clipToPadding = currentMode == ContentMode.LIVE_TV || isTouchscreenPhone()
         val currentLayout = rvContent.layoutManager
         val layoutMatches = if (shouldUseGrid) {
             currentLayout is GridLayoutManager
@@ -7083,7 +7140,7 @@ class MainActivity : FragmentActivity() {
             val target = position.coerceIn(0, adapter.itemCount - 1)
             val layout = rvContent.layoutManager
             if (layout is GridLayoutManager) {
-                layout.scrollToPositionWithOffset(target, dp(14))
+                layout.scrollToPositionWithOffset(target, if (isTouchscreenPhone()) 0 else dp(14))
             } else {
                 (layout as? LinearLayoutManager)?.scrollToPositionWithOffset(target, dp(18))
             }
@@ -8741,6 +8798,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun isTvUiMode(): Boolean {
+        if (isTouchscreenPhone()) return false
         val prefMode = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
             .getString(KEY_UI_MODE, UI_MODE_AUTO)
         return when (prefMode) {
