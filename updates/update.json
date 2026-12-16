@@ -1,6 +1,6 @@
 {
-  "versionCode": 133,
-  "versionName": "1.9.97",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/89cd7ed47567678bd37166f0d24017cec2829fff/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Settings and About now use the correct GreenStreem logo. Version information is simpler. The guide focus and portrait poster layout fixes are included."
+  "versionCode": 135,
+  "versionName": "1.9.99",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/e3f7584642902ec73d2a9e0a774705bc8047f870/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Improved movie posters and details in portrait and landscape. Long poster titles scroll in their strips, and longer movie details can be read by scrolling."
 }
