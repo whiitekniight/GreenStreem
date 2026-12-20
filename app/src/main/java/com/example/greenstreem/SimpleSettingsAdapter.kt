@@ -11,8 +11,12 @@ import androidx.recyclerview.widget.RecyclerView
 
 class SimpleSettingsAdapter(
     private val items: List<String>,
-    private val onClick: (String) -> Unit
+    private val showSettingsState: Boolean,
+    private val onClickAt: (Int) -> Unit
 ) : RecyclerView.Adapter<SimpleSettingsAdapter.ViewHolder>() {
+
+    constructor(items: List<String>, onClick: (String) -> Unit) :
+        this(items, true, { index -> onClick(items[index]) })
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val text: TextView = view.findViewById(android.R.id.text1)
@@ -52,13 +56,13 @@ class SimpleSettingsAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = items[position]
-        val toggleState = parseToggle(item)
+        val toggleState = if (showSettingsState) parseToggle(item) else null
         holder.text.text = toggleState?.first ?: item
         holder.text.setTextColor(
             AppearanceTheme.settingsCardTextColor(holder.itemView.context, holder.itemView.hasFocus())
         )
         holder.text.textSize = 18f
-        val loading = item.contains(": Updating", ignoreCase = true)
+        val loading = showSettingsState && item.contains(": Updating", ignoreCase = true)
         holder.progress?.visibility = if (loading) View.VISIBLE else View.GONE
         holder.toggle?.visibility = if (toggleState == null) View.GONE else View.VISIBLE
         holder.toggle?.isChecked = toggleState?.second == true
@@ -73,7 +77,10 @@ class SimpleSettingsAdapter(
             holder.text.setTextColor(AppearanceTheme.settingsCardTextColor(view.context, hasFocus))
         }
         
-        holder.itemView.setOnClickListener { onClick(item) }
+        holder.itemView.setOnClickListener {
+            val index = holder.bindingAdapterPosition
+            if (index != RecyclerView.NO_POSITION) onClickAt(index)
+        }
         
     }
 

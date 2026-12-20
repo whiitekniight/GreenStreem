@@ -2,7 +2,7 @@ package com.example.greenstreem
 
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
+import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -33,32 +33,61 @@ class PlaylistManagerActivity : AppCompatActivity() {
             "${profile.name}$enabled"
         }
 
-        rvOptions.adapter = SimpleSettingsAdapter(labels) { selection ->
-            if (selection == "Add playlist") {
+        rvOptions.adapter = SimpleSettingsAdapter(labels, showSettingsState = false) { index ->
+            if (index == 0) {
                 startActivity(Intent(this, SetupActivity::class.java))
-                return@SimpleSettingsAdapter
+            } else {
+                showProfileActions(profiles[index - 1])
             }
-            val profile = profiles.firstOrNull { selection.startsWith(it.name) }
-            if (profile != null) showProfileActions(profile)
         }
     }
 
     private fun showProfileActions(profile: PlaylistProfile) {
-        val options = arrayOf("Edit credentials", "Delete playlist")
+        val options = buildList {
+            if (BuildConfig.BRANDED_SERVER_LOCKED) add("Rename playlist")
+            add("Edit credentials")
+            add("Delete playlist")
+        }
         AlertDialog.Builder(this)
             .setTitle(profile.name)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
+            .setItems(options.toTypedArray()) { _, which ->
+                when (options[which]) {
+                    "Rename playlist" -> showRenameDialog(profile)
+                    "Edit credentials" -> {
                         startActivity(
                             Intent(this, XtreamLoginActivity::class.java)
                                 .putExtra("edit_profile_id", profile.id)
                         )
                     }
-                    1 -> confirmDelete(profile)
+                    "Delete playlist" -> confirmDelete(profile)
                 }
             }
             .show()
+    }
+
+    private fun showRenameDialog(profile: PlaylistProfile) {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            setText(profile.name)
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Playlist name")
+            .setView(input)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = input.text.toString().trim()
+            if (name.isBlank()) {
+                input.error = "Enter a playlist name"
+                return@setOnClickListener
+            }
+
+            PlaylistProfilesManager.renameProfile(this, profile.id, name)
+            dialog.dismiss()
+            render()
+        }
     }
 
     private fun confirmDelete(profile: PlaylistProfile) {

@@ -97,6 +97,21 @@ object PlaylistProfilesManager {
         )
     }
 
+    fun renameProfile(context: Context, profileId: String, name: String) {
+        val profiles = loadProfiles(context)
+        val profile = profiles.firstOrNull { it.id == profileId } ?: return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val activeId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        val activeProfile = profiles.firstOrNull { it.id == activeId } ?: profiles.first()
+
+        profile.name = name
+        val editor = prefs.edit()
+            .putString(KEY_PROFILES_JSON, gson.toJson(profiles))
+            .putBoolean("groups_changed", true)
+        if (activeProfile.id == profileId) editor.putString("playlist_name", name)
+        editor.apply()
+    }
+
     fun deleteProfile(context: Context, profileId: String) {
         val profiles = loadProfiles(context).filterNot { it.id == profileId }
         saveProfiles(context, profiles)

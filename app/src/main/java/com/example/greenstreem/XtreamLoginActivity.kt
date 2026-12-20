@@ -30,11 +30,9 @@ class XtreamLoginActivity : AppCompatActivity() {
         editingProfileId = intent.getStringExtra("edit_profile_id")
         val brandedServerUrl = BuildConfig.BRANDED_SERVER_URL.trim()
         if (BuildConfig.BRANDED_SERVER_LOCKED && brandedServerUrl.isNotBlank()) {
-            findViewById<View>(R.id.tvNameLabel).visibility = View.GONE
-            etName.visibility = View.GONE
+            etName.hint = null
             findViewById<View>(R.id.tvServerLabel).visibility = View.GONE
             etUrl.visibility = View.GONE
-            etName.setText("GreenStreem")
             etUrl.setText(brandedServerUrl)
         }
 
