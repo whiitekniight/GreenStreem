@@ -1,6 +1,6 @@
 {
-  "versionCode": 135,
-  "versionName": "1.9.99",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/e3f7584642902ec73d2a9e0a774705bc8047f870/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Improved movie posters and details in portrait and landscape. Long poster titles scroll in their strips, and longer movie details can be read by scrolling."
+  "versionCode": 136,
+  "versionName": "1.10.0",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/59f1a2dd127d8a1bf667ef521d3ee9cbad1adb47/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Name your playlist when signing in. To change a saved name, open Settings, then Playlists, then Manage playlists and select Rename playlist."
 }
