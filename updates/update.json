@@ -1,6 +1,6 @@
 {
-  "versionCode": 136,
-  "versionName": "1.10.0",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/59f1a2dd127d8a1bf667ef521d3ee9cbad1adb47/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Name your playlist when signing in. To change a saved name, open Settings, then Playlists, then Manage playlists and select Rename playlist."
+  "versionCode": 137,
+  "versionName": "1.10.1",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/03281846a65b8f98682801b9e888d9207f4578ce/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Real-Debrid is now in the branded app menu below Recordings. Connect your account with the on-screen code, search for a movie or episode, and choose a source. During playback, Back returns to the same source list, then your search results, then the main menu. Some sources may take time to prepare or be unavailable."
 }
