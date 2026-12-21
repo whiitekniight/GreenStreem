@@ -1,6 +1,6 @@
 {
-  "versionCode": 137,
-  "versionName": "1.10.1",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/03281846a65b8f98682801b9e888d9207f4578ce/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Real-Debrid is now in the branded app menu below Recordings. Connect your account with the on-screen code, search for a movie or episode, and choose a source. During playback, Back returns to the same source list, then your search results, then the main menu. Some sources may take time to prepare or be unavailable."
+  "versionCode": 138,
+  "versionName": "1.10.2",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/6d10431e849da826fb245c139819f4c73134f332/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Real-Debrid now finds links from Comet and Torrentio in one list and combines duplicate sources. Playback status stays visible while scrolling, and search text survives screen rotation. Back from episode playback returns to the same sources. Press Back again to return to that season with the episode highlighted."
 }
