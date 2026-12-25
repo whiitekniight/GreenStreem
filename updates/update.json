@@ -1,6 +1,6 @@
 {
-  "versionCode": 141,
-  "versionName": "1.10.5",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/2959626dc0e2da21693477441f5123ed04713686/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Restores Real-Debrid in Settings and the TV sidebar. QR pairing, short-code pairing and cloud restore remain available."
+  "versionCode": 142,
+  "versionName": "1.10.6",
+  "notes": "Fixes East and West TV guide listings by preferring exact XMLTV channel IDs and preserving the feed direction.",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/1d6460a03c0fe38a3917849579eb208b097a7d00/greenstreem-site/downloads/greenstreem-customer.apk"
 }
