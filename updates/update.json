@@ -1,6 +1,6 @@
 {
-  "versionCode": 139,
-  "versionName": "1.10.3",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/a4bb1c46d6ce60875c81432166b7b950fd7e2c26/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Fixed the Back button during Real-Debrid playback. When playback controls are visible, Back hides them and keeps the video playing. Press Back again to return to the same source list."
+  "versionCode": 140,
+  "versionName": "1.10.4",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/21ee2ec1c7796a5ff7d447fe62bcff5f2158261c/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "New TV setup: scan a QR code or enter the six-character code at My GreenStreem Devices. Approving the TV loads your active GreenStreem service and restores your existing cloud backup when available."
 }
