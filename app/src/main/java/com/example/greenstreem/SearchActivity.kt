@@ -30,6 +30,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.Call
@@ -38,7 +40,7 @@ import retrofit2.Response
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.URL
-import java.net.URLEncoder
+import kotlin.coroutines.coroutineContext
 import java.util.Locale
 
 class SearchActivity : AppCompatActivity() {
@@ -52,14 +54,14 @@ class SearchActivity : AppCompatActivity() {
     private var allMovies: List<XtreamVodStream> = emptyList()
     private var allSeries: List<XtreamSeries> = emptyList()
     private var allPrograms: List<ProgramSearchResult> = emptyList()
-    private var m3uMovieSearchQuery: String = ""
-    private var m3uLibrarySearchInFlight = false
-    private var m3uMovieSearchResults: List<XtreamVodStream> = emptyList()
-    private var m3uSeriesSearchResults: List<XtreamSeries> = emptyList()
+    private var m3uLibraryLoad: Job? = null
+    private var resultSearch: Job? = null
+    private var m3uLibrary = M3uLibrarySearchResults(emptyList(), emptyList())
     private var recentQueries: MutableList<String> = mutableListOf()
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var dataRefreshRunnable: Runnable? = null
+    private var categoryFallbackRunnable: Runnable? = null
     private var movieCategoryFetchStarted = false
     private var seriesCategoryFetchStarted = false
     private var hasActiveSearch = false
@@ -84,8 +86,7 @@ class SearchActivity : AppCompatActivity() {
             etSearch.setText(query)
             etSearch.setSelection(query.length)
             searchRunnable?.let { searchHandler.removeCallbacks(it) }
-            performSearch(query, saveQuery = true)
-            focusFirstSearchItem()
+            performSearch(query, saveQuery = true, focusResults = true)
         },
         onRecentDelete = { query -> deleteRecentQuery(query) },
         onClearRecent = { confirmClearRecentQueries() },
@@ -190,6 +191,7 @@ class SearchActivity : AppCompatActivity() {
     override fun onDestroy() {
         searchRunnable?.let { searchHandler.removeCallbacks(it) }
         dataRefreshRunnable?.let { searchHandler.removeCallbacks(it) }
+        categoryFallbackRunnable?.let { searchHandler.removeCallbacks(it) }
         cancelSearchCalls()
         super.onDestroy()
     }
@@ -203,6 +205,7 @@ class SearchActivity : AppCompatActivity() {
         searchActivityStopped = true
         searchRunnable?.let { searchHandler.removeCallbacks(it) }
         dataRefreshRunnable?.let { searchHandler.removeCallbacks(it) }
+        categoryFallbackRunnable?.let { searchHandler.removeCallbacks(it) }
         cancelSearchCalls()
         super.onStop()
     }
@@ -261,6 +264,8 @@ class SearchActivity : AppCompatActivity() {
                     mergeMovies(movies)
                     rerunVisibleSearch()
                     if (movies.isEmpty()) fetchMoviesByCategory(service, user, pass)
+                } else {
+                    fetchMoviesByCategory(service, user, pass)
                 }
             }
             override fun onFailure(call: Call<List<XtreamVodStream>>, t: Throwable) {
@@ -282,6 +287,8 @@ class SearchActivity : AppCompatActivity() {
                     mergeSeries(series)
                     rerunVisibleSearch()
                     if (series.isEmpty()) fetchSeriesByCategory(service, user, pass)
+                } else {
+                    fetchSeriesByCategory(service, user, pass)
                 }
             }
             override fun onFailure(call: Call<List<XtreamSeries>>, t: Throwable) {
@@ -293,12 +300,11 @@ class SearchActivity : AppCompatActivity() {
 
         // Let the fast all-content endpoints populate results first, then expand
         // in the background for providers whose unfiltered response is incomplete.
-        dataRefreshRunnable = Runnable {
+        categoryFallbackRunnable = Runnable {
             if (searchActivityStopped) return@Runnable
             fetchMoviesByCategory(service, user, pass)
             fetchSeriesByCategory(service, user, pass)
-        }
-        searchHandler.postDelayed(dataRefreshRunnable!!, 1_500L)
+        }.also { searchHandler.postDelayed(it, 10_000L) }
     }
 
     private fun fetchMoviesByCategory(service: XtreamService, user: String, pass: String) {
@@ -457,9 +463,8 @@ class SearchActivity : AppCompatActivity() {
 
     private fun submitSearchFromKeyboard() {
         searchRunnable?.let { searchHandler.removeCallbacks(it) }
-        performSearch(etSearch.text?.toString().orEmpty(), saveQuery = true)
+        performSearch(etSearch.text?.toString().orEmpty(), saveQuery = true, focusResults = true)
         hideKeyboard()
-        focusFirstSearchItem()
     }
 
     private fun hideKeyboard() {
@@ -512,9 +517,10 @@ class SearchActivity : AppCompatActivity() {
             ?: rvResults.scrollToPosition(anchor)
     }
 
-    private fun performSearch(query: String, saveQuery: Boolean = true) {
+    private fun performSearch(query: String, saveQuery: Boolean = true, focusResults: Boolean = false) {
         val normalized = query.trim()
         if (normalized.length < 2) {
+            resultSearch?.cancel()
             hasActiveSearch = false
             lastSearchQuery = ""
             pendingFocusPosition = RecyclerView.NO_POSITION
@@ -524,107 +530,79 @@ class SearchActivity : AppCompatActivity() {
         lastSearchQuery = query
         val focusAnchor = currentSearchFocusAnchor()
 
-        val filteredChannels = allChannels.asSequence()
-            .filter { it.name.contains(normalized, ignoreCase = true) }
-            .take(120)
-            .toList()
-        val filteredMovies = allMovies.asSequence()
-            .filter { it.name.contains(normalized, ignoreCase = true) }
-            .take(120)
-            .toList()
-        if (normalized != m3uMovieSearchQuery && !m3uLibrarySearchInFlight) {
-            searchM3uLibraryForQuery(normalized)
+        if (prefs.getString(KEY_PLAYLIST_TYPE, PLAYLIST_TYPE_XTREAM) == PLAYLIST_TYPE_M3U) {
+            loadM3uLibrary()
         }
-        val filteredM3uMovies = if (normalized == m3uMovieSearchQuery) {
-            m3uMovieSearchResults.asSequence()
-                .filter { it.name.contains(normalized, ignoreCase = true) }
-                .take(120)
-                .toList()
-        } else {
-            emptyList()
-        }
-        val filteredSeries = allSeries.asSequence()
-            .filter { it.name.contains(normalized, ignoreCase = true) }
-            .take(120)
-            .toList()
-        val filteredM3uSeries = if (normalized == m3uMovieSearchQuery) {
-            m3uSeriesSearchResults.asSequence()
-                .filter { it.name.contains(normalized, ignoreCase = true) }
-                .take(120)
-                .toList()
-        } else {
-            emptyList()
-        }
-        val filteredPrograms = allPrograms.asSequence()
-            .filter {
-                it.title.contains(normalized, ignoreCase = true) ||
-                    it.channel.name.contains(normalized, ignoreCase = true)
-            }
-            .take(120)
-            .toList()
-
-        val resultsChanged = searchAdapter.setResults(
-            filteredChannels,
-            (filteredMovies + filteredM3uMovies).distinctBy { it.streamId }.take(120),
-            (filteredSeries + filteredM3uSeries).distinctBy { it.seriesId }.take(120),
-            filteredPrograms
-        )
+        val channels = allChannels
+        val movies = allMovies
+        val series = allSeries
+        val library = m3uLibrary
+        val programs = allPrograms
         hasActiveSearch = true
         if (saveQuery) saveRecentQuery(normalized)
-        if (resultsChanged && focusAnchor != null) {
-            rvResults.post {
-                if (focusAnchor.key != null && currentSearchFocusAnchor()?.key == focusAnchor.key) return@post
-                val target = focusAnchor.key
-                    ?.let(searchAdapter::positionForFocusKey)
-                    ?.takeIf { it != RecyclerView.NO_POSITION }
-                    ?: searchAdapter.focusablePositionAtOrAfter(focusAnchor.position)
-                if (target != RecyclerView.NO_POSITION) queueSearchFocus(target)
+        resultSearch?.cancel()
+        resultSearch = lifecycleScope.launch {
+            val matches = withContext(Dispatchers.Default) {
+                val ranker = SearchTitleRanker(normalized)
+                SearchMatches(
+                    ranker.firstMatches(channels.asSequence()) { it.name },
+                    ranker.firstMatches(movies.asSequence() + library.movies.asSequence(),
+                        identity = { it.streamId }) { it.name },
+                    ranker.firstMatches(series.asSequence() + library.series.asSequence(),
+                        identity = { it.seriesId }) { it.name },
+                    programs.asSequence().filter {
+                        it.title.contains(normalized, ignoreCase = true) ||
+                            it.channel.name.contains(normalized, ignoreCase = true)
+                    }.take(120).toList()
+                )
+            }
+            if (searchActivityStopped || etSearch.text.toString().trim() != normalized) return@launch
+            val resultsChanged = searchAdapter.setResults(matches.channels, matches.movies, matches.series, matches.programs)
+            if (focusResults) {
+                focusFirstSearchItem()
+            } else if (resultsChanged && focusAnchor != null) {
+                rvResults.post {
+                    if (focusAnchor.key != null && currentSearchFocusAnchor()?.key == focusAnchor.key) return@post
+                    val target = focusAnchor.key
+                        ?.let(searchAdapter::positionForFocusKey)
+                        ?.takeIf { it != RecyclerView.NO_POSITION }
+                        ?: searchAdapter.focusablePositionAtOrAfter(focusAnchor.position)
+                    if (target != RecyclerView.NO_POSITION) queueSearchFocus(target)
+                }
             }
         }
     }
 
-    private fun searchM3uLibraryForQuery(query: String) {
-        val playlistUrl = rawM3uSearchUrl() ?: return
-        m3uMovieSearchQuery = query
-        m3uLibrarySearchInFlight = true
-        lifecycleScope.launch {
-            val results = withContext(Dispatchers.IO) {
-                scanM3uLibrary(playlistUrl, query)
-            }
-            if (m3uMovieSearchQuery == query) {
-                m3uMovieSearchResults = results.movies
-                m3uSeriesSearchResults = results.series
-                m3uLibrarySearchInFlight = false
-                performSearch(etSearch.text?.toString().orEmpty(), saveQuery = false)
-            } else {
-                m3uLibrarySearchInFlight = false
-            }
+    private data class SearchMatches(
+        val channels: List<Channel>,
+        val movies: List<XtreamVodStream>,
+        val series: List<XtreamSeries>,
+        val programs: List<ProgramSearchResult>
+    )
+
+    private fun loadM3uLibrary() {
+        if (m3uLibraryLoad != null) return
+        val url = prefs.getString(KEY_M3U_URL, "").orEmpty().takeIf { it.isNotBlank() } ?: return
+        m3uLibraryLoad = lifecycleScope.launch {
+            m3uLibrary = withContext(Dispatchers.IO) { scanM3uLibrary(url) }
+            rerunVisibleSearch()
         }
     }
 
-    private fun rawM3uSearchUrl(): String? {
-        val playlistType = prefs.getString(KEY_PLAYLIST_TYPE, PLAYLIST_TYPE_XTREAM)
-        if (playlistType == PLAYLIST_TYPE_M3U) {
-            return prefs.getString(KEY_M3U_URL, "").orEmpty().takeIf { it.isNotBlank() }
-        }
-        val baseUrl = XtreamManager.baseUrl.takeIf { it.isNotBlank() } ?: return null
-        val user = XtreamManager.username.takeIf { it.isNotBlank() } ?: return null
-        val pass = XtreamManager.password.takeIf { it.isNotBlank() } ?: return null
-        val query = "username=${user.urlEncode()}&password=${pass.urlEncode()}&type=m3u_plus&output=ts"
-        return "$baseUrl/get.php?$query"
-    }
-
-    private fun scanM3uLibrary(playlistUrl: String, query: String): M3uLibrarySearchResults {
-        val normalizedQuery = query.lowercase(Locale.getDefault())
+    private suspend fun scanM3uLibrary(playlistUrl: String): M3uLibrarySearchResults {
         val movieResults = ArrayList<XtreamVodStream>()
         val seriesByTitle = linkedMapOf<String, XtreamSeries>()
         runCatching {
-            URL(playlistUrl).openStream().use { stream ->
+            URL(playlistUrl).openConnection().apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+            }.getInputStream().use { stream ->
                 BufferedReader(InputStreamReader(stream)).useLines { lines ->
                     var pendingName = ""
                     var pendingLogo = ""
                     var pendingGroup = ""
                     for (line in lines) {
+                        coroutineContext.ensureActive()
                         when {
                             line.startsWith("#EXTINF:", ignoreCase = true) -> {
                                 pendingName = line.substringAfterLast(',', "").trim()
@@ -633,8 +611,7 @@ class SearchActivity : AppCompatActivity() {
                             }
                             isM3uStreamUrl(line) -> {
                                 val url = line.trim()
-                                val matchesQuery = pendingName.contains(normalizedQuery, ignoreCase = true)
-                                if (matchesQuery && isM3uMovieEntry(pendingName, pendingGroup, url)) {
+                                if (isM3uMovieEntry(pendingName, pendingGroup, url)) {
                                     movieResults.add(
                                         XtreamVodStream(
                                             num = movieResults.size + 1,
@@ -646,7 +623,7 @@ class SearchActivity : AppCompatActivity() {
                                             directUrl = url
                                         )
                                     )
-                                } else if (matchesQuery && isM3uSeriesEntry(pendingName, pendingGroup, url)) {
+                                } else if (isM3uSeriesEntry(pendingName, pendingGroup, url)) {
                                     val seriesTitle = m3uSeriesTitle(pendingName)
                                     val key = normalizedSeriesKey(seriesTitle)
                                     if (key.isNotBlank() && key !in seriesByTitle) {
@@ -660,9 +637,6 @@ class SearchActivity : AppCompatActivity() {
                                         )
                                     }
                                 }
-                                if (movieResults.size >= MAX_M3U_SEARCH_RESULTS &&
-                                    seriesByTitle.size >= MAX_M3U_SEARCH_RESULTS
-                                ) return@useLines
                                 pendingName = ""
                                 pendingLogo = ""
                                 pendingGroup = ""
@@ -748,7 +722,6 @@ class SearchActivity : AppCompatActivity() {
         return ((url.hashCode().toLong() and 0x7fffffffL) + 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
-    private fun String.urlEncode(): String = URLEncoder.encode(this, "UTF-8")
 
     private data class SearchFocusAnchor(val key: String?, val position: Int)
 
@@ -1509,7 +1482,6 @@ class SearchActivity : AppCompatActivity() {
         private const val PLAYLIST_TYPE_XTREAM = "xtream"
         private const val PLAYLIST_TYPE_M3U = "m3u"
         private const val KEY_M3U_URL = "m3u_url"
-        private const val MAX_M3U_SEARCH_RESULTS = 120
         private const val SEARCH_CATEGORY_CONCURRENCY = 2
     }
 
