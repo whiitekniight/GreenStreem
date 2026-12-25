@@ -1,6 +1,6 @@
 {
-  "versionCode": 140,
-  "versionName": "1.10.4",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/21ee2ec1c7796a5ff7d447fe62bcff5f2158261c/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "New TV setup: scan a QR code or enter the six-character code at My GreenStreem Devices. Approving the TV loads your active GreenStreem service and restores your existing cloud backup when available."
+  "versionCode": 141,
+  "versionName": "1.10.5",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/2959626dc0e2da21693477441f5123ed04713686/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Restores Real-Debrid in Settings and the TV sidebar. QR pairing, short-code pairing and cloud restore remain available."
 }
