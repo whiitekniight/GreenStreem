@@ -1,6 +1,6 @@
 {
-  "versionCode": 142,
-  "versionName": "1.10.6",
-  "notes": "Fixes East and West TV guide listings by preferring exact XMLTV channel IDs and preserving the feed direction.",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/1d6460a03c0fe38a3917849579eb208b097a7d00/greenstreem-site/downloads/greenstreem-customer.apk"
+  "versionCode": 143,
+  "versionName": "1.10.7",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/3e4fcc6cc208a005e77dd7ffa08108cc26013343/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Ranks exact titles first and improves responsiveness when searching channels, movies, and series."
 }
