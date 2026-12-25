@@ -33,7 +33,7 @@ object SecondaryEpgProvider {
     private const val KEY_XMLTV_INDEX_URL = "xmltv_index_url"
     private const val KEY_XMLTV_INDEXED_AT = "xmltv_indexed_at"
     private const val KEY_XMLTV_INDEX_VERSION = "xmltv_index_version"
-    private const val XMLTV_INDEX_VERSION = 5
+    private const val XMLTV_INDEX_VERSION = 6
     private const val CACHE_MAX_AGE_MS = 8L * 24L * 60L * 60L * 1000L
     private const val XMLTV_KEEP_PAST_SECONDS = 24 * 60 * 60L
     private const val XMLTV_KEEP_FUTURE_SECONDS = 7 * 24 * 60 * 60L
@@ -66,7 +66,8 @@ object SecondaryEpgProvider {
 
     suspend fun getListingsForChannelCandidates(context: Context, candidates: List<String>): List<XtreamEpgListing> {
         if (!ProEntitlement.isProUnlocked(context)) return emptyList()
-        val keys = candidates.flatMap { lookupKeysFor(it) }.distinct()
+        val keys = (candidates.map { normalizeChannelId(it) } +
+            candidates.flatMap { lookupKeysFor(it) }).filter { it.isNotBlank() }.distinct()
         if (keys.isEmpty()) return emptyList()
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -82,7 +83,8 @@ object SecondaryEpgProvider {
 
     suspend fun getCachedListingsForChannelCandidates(context: Context, candidates: List<String>): List<XtreamEpgListing> {
         if (!ProEntitlement.isProUnlocked(context)) return emptyList()
-        val keys = candidates.flatMap { lookupKeysFor(it) }.distinct()
+        val keys = (candidates.map { normalizeChannelId(it) } +
+            candidates.flatMap { lookupKeysFor(it) }).filter { it.isNotBlank() }.distinct()
         if (keys.isEmpty()) return emptyList()
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -208,12 +210,19 @@ object SecondaryEpgProvider {
     ): List<XtreamEpgListing> = withContext(Dispatchers.IO) {
         if (keys.isEmpty()) return@withContext emptyList()
         val dao = AppDatabase.getDatabase(context).xmltvDao()
-        if (dao.countPrograms() <= 0) return@withContext emptyList()
+        if (!hasCurrentIndex(context) || dao.countPrograms() <= 0) return@withContext emptyList()
         val now = System.currentTimeMillis() / 1000L
         for (key in keys) {
-            val channelKey = dao.getChannelKeyForAlias(key) ?: key
+            val exact = dao.getProgramsForChannels(
+                channelKeys = listOf(key),
+                windowStart = now - XMLTV_QUERY_PAST_SECONDS,
+                windowEnd = now + XMLTV_QUERY_FUTURE_SECONDS
+            )
+            if (exact.isNotEmpty()) return@withContext exact.map { it.toListing() }
+            val alias = dao.getChannelKeyForAlias(key) ?: continue
+            if (alias == key) continue
             val programs = dao.getProgramsForChannels(
-                channelKeys = listOf(channelKey),
+                channelKeys = listOf(alias),
                 windowStart = now - XMLTV_QUERY_PAST_SECONDS,
                 windowEnd = now + XMLTV_QUERY_FUTURE_SECONDS
             )
@@ -221,6 +230,10 @@ object SecondaryEpgProvider {
         }
         emptyList()
     }
+
+    private fun hasCurrentIndex(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_XMLTV_INDEX_VERSION, 0) == XMLTV_INDEX_VERSION
 
     private suspend fun ensureIndexed(context: Context, url: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -594,11 +607,19 @@ object SecondaryEpgProvider {
         return value.trim().lowercase(Locale.getDefault())
     }
 
+    private val FEED_DIRECTION = Regex("""(east|west|pacific)""")
+
     private fun lookupKeysFor(value: String): List<String> {
         val exact = normalizeChannelId(value)
         val directional = normalizeChannelName(value, keepDirection = true)
-        val loose = normalizeChannelName(value, keepDirection = false)
-        return (listOf(exact, directional, loose) + stationAliases(value)).filter { it.isNotBlank() }.distinct()
+        val directionSpecific = FEED_DIRECTION.containsMatchIn(directional)
+        val keys = if (directionSpecific) {
+            listOf(exact, directional)
+        } else {
+            listOf(exact, directional, normalizeChannelName(value, keepDirection = false)) +
+                stationAliases(value)
+        }
+        return keys.filter { it.isNotBlank() }.distinct()
     }
 
     private fun firstListingsForKeys(
