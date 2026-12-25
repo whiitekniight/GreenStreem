@@ -83,7 +83,7 @@ object CloudBackupManager {
         playbackActive.set(active)
     }
 
-    suspend fun connect(context: Context, rawCode: String): Result<ConnectResult> = withContext(Dispatchers.IO) {
+    suspend fun connect(context: Context, rawCode: String, holdUploads: Boolean = false): Result<ConnectResult> = withContext(Dispatchers.IO) {
         runCatching {
             val code = rawCode.uppercase().filter { it.isLetterOrDigit() }
             require(code.length == 6) { "Enter the 6-character restore code" }
@@ -96,6 +96,7 @@ object CloudBackupManager {
                 .put("platform", "android")
                 .put("appVersion", appVersion(context))
             val result = request("POST", "/api/device/pair", body)
+            prefs(context).edit().putBoolean("hold_pairing_uploads", holdUploads).commit()
             writeSecret(context, KEY_CODE, code)
             writeSecret(context, KEY_TOKEN, result.getString("deviceToken"))
             val updatedAt = result.optLong("backupUpdatedAt", 0L)
@@ -105,8 +106,13 @@ object CloudBackupManager {
         }
     }
 
+    fun resumeUploads(context: Context) {
+        prefs(context).edit().remove("hold_pairing_uploads").apply()
+    }
+
     suspend fun upload(context: Context): Result<BackupResult> = withContext(Dispatchers.IO) {
         runCatching {
+            check(!prefs(context).getBoolean("hold_pairing_uploads", false)) { "Restore your cloud backup before uploading." }
             val code = readSecret(context, KEY_CODE) ?: error("Enter the customer's restore code first")
             val token = readSecret(context, KEY_TOKEN) ?: error("Cloud backup is not connected")
             val backupText = SettingsBackupManager.createBackupText(context).getOrThrow()

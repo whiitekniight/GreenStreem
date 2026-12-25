@@ -9,6 +9,8 @@ import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -30,9 +32,11 @@ class XtreamLoginActivity : AppCompatActivity() {
         editingProfileId = intent.getStringExtra("edit_profile_id")
         val brandedServerUrl = BuildConfig.BRANDED_SERVER_URL.trim()
         if (BuildConfig.BRANDED_SERVER_LOCKED && brandedServerUrl.isNotBlank()) {
-            etName.hint = null
+            findViewById<View>(R.id.tvNameLabel).visibility = View.GONE
+            etName.visibility = View.GONE
             findViewById<View>(R.id.tvServerLabel).visibility = View.GONE
             etUrl.visibility = View.GONE
+            etName.setText("GreenStreem")
             etUrl.setText(brandedServerUrl)
         }
 
@@ -43,6 +47,17 @@ class XtreamLoginActivity : AppCompatActivity() {
                 etUrl.setText(if (BuildConfig.BRANDED_SERVER_LOCKED) brandedServerUrl else profile.serverUrl)
                 etUsername.setText(profile.username)
                 etPassword.setText(profile.password)
+            }
+        }
+
+        var pairingRestoreCode = ""
+        if (BuildConfig.BRANDED_SERVER_LOCKED && editingProfileId == null &&
+            PlaylistProfilesManager.getActiveProfile(this) == null) {
+            BrandedTvPairing(this).show { user, password, restoreCode ->
+                pairingRestoreCode = restoreCode
+                etUsername.setText(user)
+                etPassword.setText(password)
+                btnLogin.performClick()
             }
         }
 
@@ -80,12 +95,34 @@ class XtreamLoginActivity : AppCompatActivity() {
                     if (response.isSuccessful && response.body() != null) {
                         val body = response.body()
                         if (body?.userInfo != null && body.userInfo!!.status == "Active") {
-                            saveCredentials(name, url, username, password)
-                            
-                            val intent = Intent(this@XtreamLoginActivity, MainActivity::class.java)
-                            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            startActivity(intent)
-                            finish()
+                            val restoreCode = pairingRestoreCode
+                            pairingRestoreCode = ""
+                            lifecycleScope.launch {
+                                btnLogin.isEnabled = false
+                                progressBar.visibility = View.VISIBLE
+                                if (restoreCode.isNotBlank()) {
+                                    val restored = CloudBackupManager.connect(this@XtreamLoginActivity, restoreCode, holdUploads = true)
+                                        .mapCatching { connection ->
+                                            if (connection.hasBackup) {
+                                                val backup = CloudBackupManager.downloadAndDecrypt(this@XtreamLoginActivity).getOrThrow()
+                                                SettingsBackupManager.restoreBackupText(this@XtreamLoginActivity, backup).getOrThrow()
+                                            }
+                                            connection.hasBackup
+                                        }
+                                    restored.onSuccess { hadBackup ->
+                                        CloudBackupManager.resumeUploads(this@XtreamLoginActivity)
+                                        val message = if (hadBackup) "Cloud backup restored" else "Restore Code linked"
+                                        Toast.makeText(this@XtreamLoginActivity, message, Toast.LENGTH_LONG).show()
+                                    }.onFailure { error ->
+                                        Toast.makeText(this@XtreamLoginActivity, "Service connected. Cloud restore failed: ${error.message}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                saveCredentials(name, url, username, password, reuseProfile = restoreCode.isNotBlank())
+                                val intent = Intent(this@XtreamLoginActivity, MainActivity::class.java)
+                                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                startActivity(intent)
+                                finish()
+                            }
                         } else {
                             Toast.makeText(this@XtreamLoginActivity, "Account is not active or invalid response", Toast.LENGTH_SHORT).show()
                         }
@@ -103,11 +140,14 @@ class XtreamLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveCredentials(name: String, url: String, user: String, pass: String) {
+    private fun saveCredentials(name: String, url: String, user: String, pass: String, reuseProfile: Boolean = false) {
         val existing = editingProfileId?.let { id ->
             PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.id == id }
         }
-        val profile = existing ?: PlaylistProfilesManager.createProfile(name, url, user, pass)
+        val restored = if (reuseProfile) {
+            PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.username.equals(user, ignoreCase = true) }
+        } else null
+        val profile = existing ?: restored ?: PlaylistProfilesManager.createProfile(name, url, user, pass)
         profile.name = if (name.isBlank()) "Playlist" else name
         profile.serverUrl = url
         profile.username = user
