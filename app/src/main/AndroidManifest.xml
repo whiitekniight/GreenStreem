@@ -208,6 +208,7 @@
             </intent-filter>
         </receiver>
 
+        <activity android:name=".DebridActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
     </application>
 
 </manifest>

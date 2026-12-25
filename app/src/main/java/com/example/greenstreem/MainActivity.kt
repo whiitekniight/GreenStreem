@@ -972,6 +972,7 @@ class MainActivity : FragmentActivity() {
             R.id.navMovies,
             R.id.navSeries,
             R.id.navRecordings,
+            R.id.navRealDebrid,
             R.id.navSettings,
             R.id.navExit
         ).forEach { id ->
@@ -2535,6 +2536,14 @@ class MainActivity : FragmentActivity() {
         findViewById<View>(R.id.navMovies)?.setOnClickListener { switchMode(ContentMode.MOVIES) }
         findViewById<View>(R.id.navSeries)?.setOnClickListener { switchMode(ContentMode.SERIES) }
         findViewById<View>(R.id.navRecordings)?.setOnClickListener { launchInternalActivity(Intent(this, RecordingsActivity::class.java)) }
+        if (BuildConfig.BRANDED_SERVER_LOCKED) {
+            findViewById<View>(R.id.navRealDebrid).apply {
+                visibility = View.VISIBLE
+                setOnClickListener { launchInternalActivity(Intent(this@MainActivity, DebridActivity::class.java)) }
+            }
+            findViewById<View>(R.id.navRecordings).nextFocusDownId = R.id.navRealDebrid
+            findViewById<View>(R.id.navSettings).nextFocusUpId = R.id.navRealDebrid
+        }
         findViewById<View>(R.id.navSettings)?.setOnClickListener { launchInternalActivity(Intent(this, SettingsActivity::class.java)) }
         findViewById<View>(R.id.navExit)?.setOnClickListener { finishAffinity() }
     }
@@ -5775,6 +5784,7 @@ class MainActivity : FragmentActivity() {
                 clearVodResumeByKey(resumeKey)
                 startVodPlayback(url, title, resumeKey, 0L)
             }
+            .setOnCancelListener { if (playbackFromDebrid) handleBackNavigation() }
             .show()
     }
 
@@ -5981,9 +5991,13 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private var playbackFromDebrid = false
+
     private fun handleExternalPlaybackIntent(intent: Intent?): Boolean {
         val playUrl = intent?.getStringExtra("play_url")?.trim().orEmpty()
         if (playUrl.isBlank()) return false
+        playbackFromDebrid = BuildConfig.BRANDED_SERVER_LOCKED &&
+            intent?.getBooleanExtra(DebridActivity.EXTRA_DEBRID_PLAYBACK, false) == true
         val title = intent?.getStringExtra("media_title")?.takeIf { it.isNotBlank() } ?: "Playback"
         if (intent?.getBooleanExtra("play_live", false) == true) {
 
@@ -6580,6 +6594,25 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleBackNavigation(): Boolean {
+        if (playbackFromDebrid) {
+            playbackFromDebrid = false
+            intent.removeExtra(DebridActivity.EXTRA_DEBRID_PLAYBACK)
+            intent.removeExtra("play_url")
+            saveVodResumeProgress()
+            stopVodResumeTicker()
+            currentVodResumeKey = null
+            currentVodUrl = null
+            currentVodTitle = null
+            player?.stop()
+            player?.clearMediaItems()
+            hideMovieControls()
+            updateUiState(UiState.NAV_RAIL)
+            findViewById<View>(R.id.navRealDebrid)?.requestFocus()
+            launchInternalActivity(Intent(this, DebridActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            return true
+        }
+
         if (isChannelVisibilityEditMode) {
             applyAndExitChannelVisibilityEditMode()
             return true

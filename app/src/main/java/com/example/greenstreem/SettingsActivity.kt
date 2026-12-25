@@ -38,6 +38,9 @@ class SettingsActivity : AppCompatActivity() {
             add(SettingItem("Restore Code", "Optional: enter the code given by your provider to back up or restore this app.", android.R.drawable.ic_menu_save))
             add(SettingItem("TV Guide", proAwareDescription("EPG sources, update behavior, and display options.", "Pro: EPG sources, update behavior, and display options."), android.R.drawable.ic_menu_today))
             add(SettingItem("Playback", proAwareDescription("Player behavior, startup, and stream options.", "Pro: playback behavior, startup, and stream options."), android.R.drawable.ic_media_play))
+            if (BuildConfig.BRANDED_SERVER_LOCKED) {
+                add(SettingItem("Real-Debrid", "Connect and browse movie and episode sources.", android.R.drawable.ic_menu_search))
+            }
             add(SettingItem("Downloads", proAwareDescription("Movie download location and network targets.", "Pro: movie downloads and network storage."), android.R.drawable.stat_sys_download_done))
             add(SettingItem("General", proAwareDescription("Core app behavior and global options.", "Pro: startup, clock, panel, and global options."), android.R.drawable.ic_menu_preferences))
             add(SettingItem("Appearance", proAwareDescription("Theme and layout preferences.", "Pro: themes, colors, layout density, and channel-name cleanup."), android.R.drawable.ic_menu_gallery))
@@ -132,6 +135,7 @@ class SettingsActivity : AppCompatActivity() {
                 "Manage Groups" -> openProFeature("Group management is available in GreenStreem Pro.") {
                     startActivity(Intent(this, ManageGroupsActivity::class.java))
                 }
+                "Real-Debrid" -> startActivity(Intent(this, DebridActivity::class.java))
                 "Updates" -> lifecycleScope.launch {
                     AppUpdater.checkForUpdates(this@SettingsActivity, manual = true)
                 }
