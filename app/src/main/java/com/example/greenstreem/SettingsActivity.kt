@@ -34,32 +34,33 @@ class SettingsActivity : AppCompatActivity() {
 
     private val settingsList by lazy {
         buildList {
-            add(SettingItem("Playlists", "Manage playlists and login sources.", android.R.drawable.ic_menu_slideshow))
-            add(SettingItem("Restore Code", "Optional: enter the code given by your provider to back up or restore this app.", android.R.drawable.ic_menu_save))
-            add(SettingItem("TV Guide", proAwareDescription("EPG sources, update behavior, and display options.", "Pro: EPG sources, update behavior, and display options."), android.R.drawable.ic_menu_today))
-            add(SettingItem("Playback", proAwareDescription("Player behavior, startup, and stream options.", "Pro: playback behavior, startup, and stream options."), android.R.drawable.ic_media_play))
+            add(SettingItem("Playlists", "Manage playlists and login sources.", R.drawable.gs_list_video, 0xff58cbff.toInt()))
+            add(SettingItem("Restore Code", "Optional: enter the code given by your provider to back up or restore this app.", R.drawable.gs_cloud_download, 0xffa58bff.toInt()))
+            add(SettingItem("TV Guide", proAwareDescription("EPG sources, update behavior, and display options.", "Pro: EPG sources, update behavior, and display options."), R.drawable.gs_calendar_days, 0xffffb45e.toInt()))
+            add(SettingItem("Playback", proAwareDescription("Player behavior, startup, and stream options.", "Pro: playback behavior, startup, and stream options."), R.drawable.gs_circle_play, 0xffff779d.toInt()))
             if (BuildConfig.BRANDED_SERVER_LOCKED) {
-                add(SettingItem("Real-Debrid", "Connect and browse movie and episode sources.", android.R.drawable.ic_menu_search))
+                add(SettingItem("VPN", "Open your VPN app and check your connection.", R.drawable.gs_shield_check, 0xff55e8c7.toInt()))
+                add(SettingItem("Real-Debrid", "Connect and browse movie and episode sources.", R.drawable.gs_link, 0xffb695ff.toInt()))
             }
-            add(SettingItem("Downloads", proAwareDescription("Movie download location and network targets.", "Pro: movie downloads and network storage."), android.R.drawable.stat_sys_download_done))
-            add(SettingItem("General", proAwareDescription("Core app behavior and global options.", "Pro: startup, clock, panel, and global options."), android.R.drawable.ic_menu_preferences))
-            add(SettingItem("Appearance", proAwareDescription("Theme and layout preferences.", "Pro: themes, colors, layout density, and channel-name cleanup."), android.R.drawable.ic_menu_gallery))
-            add(SettingItem("Remote Control", proAwareDescription("Remote keys and navigation behavior.", "Pro: remote key customization and navigation behavior."), android.R.drawable.ic_menu_directions))
-            add(SettingItem("Parental Control", proAwareDescription("PIN and content restrictions.", "Pro: PIN and content restrictions."), android.R.drawable.ic_lock_lock))
-            add(SettingItem("Channel Sorting", proAwareDescription("Choose and configure channel sort mode.", "Pro: alphabetical, numerical, and manual channel sorting."), android.R.drawable.ic_menu_sort_alphabetically))
-            add(SettingItem("Group Sorting", proAwareDescription("Reorder channel groups.", "Pro: reorder channel groups."), android.R.drawable.ic_menu_sort_by_size))
-            add(SettingItem("Manage Groups", proAwareDescription("Hide or show channel groups.", "Pro: hide, show, and manage channel groups."), android.R.drawable.ic_menu_sort_by_size))
+            add(SettingItem("Downloads", proAwareDescription("Movie download location and network targets.", "Pro: movie downloads and network storage."), R.drawable.gs_download, 0xff70b9ff.toInt()))
+            add(SettingItem("General", proAwareDescription("Core app behavior and global options.", "Pro: startup, clock, panel, and global options."), R.drawable.gs_sliders_horizontal, 0xffffbb5c.toInt()))
+            add(SettingItem("Appearance", proAwareDescription("Theme and layout preferences.", "Pro: themes, colors, layout density, and channel-name cleanup."), R.drawable.gs_palette, 0xffe49bff.toInt()))
+            add(SettingItem("Remote Control", proAwareDescription("Remote keys and navigation behavior.", "Pro: remote key customization and navigation behavior."), R.drawable.gs_gamepad_2, 0xff56dacd.toInt()))
+            add(SettingItem("Parental Control", proAwareDescription("PIN and content restrictions.", "Pro: PIN and content restrictions."), R.drawable.gs_lock_keyhole, 0xffff89ac.toInt()))
+            add(SettingItem("Channel Sorting", proAwareDescription("Choose and configure channel sort mode.", "Pro: alphabetical, numerical, and manual channel sorting."), R.drawable.gs_arrow_down_wide_narrow, 0xff65caff.toInt()))
+            add(SettingItem("Group Sorting", proAwareDescription("Reorder channel groups.", "Pro: reorder channel groups."), R.drawable.gs_layers, 0xffc8a4ff.toInt()))
+            add(SettingItem("Manage Groups", proAwareDescription("Hide or show channel groups.", "Pro: hide, show, and manage channel groups."), R.drawable.gs_folder_tree, 0xffffba63.toInt()))
             if (BuildConfig.PLAY_STORE_BUILD && !ProEntitlement.isProUnlocked(this@SettingsActivity)) {
-                add(SettingItem("Unlock Pro", "Unlock sorting, group management, and advanced EPG controls.", android.R.drawable.star_big_on))
+                add(SettingItem("Unlock Pro", "Unlock sorting, group management, and advanced EPG controls.", R.drawable.gs_crown, 0xffffdb78.toInt()))
             }
             if (BuildConfig.PLAY_STORE_BUILD) {
-                add(SettingItem("Redeem promo code", "Use a Google Play giveaway code to unlock Pro.", android.R.drawable.ic_menu_send))
+                add(SettingItem("Redeem promo code", "Use a Google Play giveaway code to unlock Pro.", R.drawable.gs_ticket, 0xff6ae9b9.toInt()))
             }
             if (!BuildConfig.PLAY_STORE_BUILD) {
-                add(SettingItem("Updates", "Check for new GreenStreem versions.", android.R.drawable.stat_sys_download_done))
+                add(SettingItem("Updates", "Check for new GreenStreem versions.", R.drawable.gs_refresh_cw, 0xff55caff.toInt()))
             }
-            add(SettingItem("Maintenance", "Backup, restore, and maintenance tools.", android.R.drawable.ic_menu_manage))
-            add(SettingItem("About", "Version, release notes, support, and licenses.", R.drawable.greenstreem_logo))
+            add(SettingItem("Maintenance", "Backup, restore, and maintenance tools.", R.drawable.gs_wrench, 0xffffa36d.toInt()))
+            add(SettingItem("About", "Version, release notes, support, and licenses.", R.drawable.gs_info, 0xff8dbfff.toInt()))
         }
     }
 
@@ -135,6 +136,7 @@ class SettingsActivity : AppCompatActivity() {
                 "Manage Groups" -> openProFeature("Group management is available in GreenStreem Pro.") {
                     startActivity(Intent(this, ManageGroupsActivity::class.java))
                 }
+                "VPN" -> startActivity(Intent().setClassName(this, "com.example.greenstreem.VpnSettingsActivity"))
                 "Real-Debrid" -> startActivity(Intent(this, DebridActivity::class.java))
                 "Updates" -> lifecycleScope.launch {
                     AppUpdater.checkForUpdates(this@SettingsActivity, manual = true)
@@ -198,14 +200,26 @@ class SettingsActivity : AppCompatActivity() {
         ivDetailIcon.setImageResource(item.iconRes)
         ImageViewCompat.setImageTintList(
             ivDetailIcon,
-            if (item.title == "About") null
-            else android.content.res.ColorStateList.valueOf(AppearanceTheme.accentColor(this))
+            android.content.res.ColorStateList.valueOf(item.tint)
         )
     }
 
     override fun onResume() {
         super.onResume()
         PlayBillingManager.refreshPurchases()
+        findViewById<ViewGroup>(android.R.id.content)?.findViewWithTag<View>("screen_back")?.background = AppearanceTheme.buttonBackground(this)
+        val fade = AppearanceTheme.fade(this)
+        val accent = AppearanceTheme.accentColor(this)
+        findViewById<View>(R.id.llSettingsList)?.background = if (fade != null) AppearanceTheme.panel(this, .32f) else android.graphics.drawable.ColorDrawable(0xff1a1a1a.toInt())
+        findViewById<View>(R.id.settingsContent)?.background = if (fade != null) AppearanceTheme.panel(this, .18f) else android.graphics.drawable.ColorDrawable(0xff111820.toInt())
+        findViewById<TextView>(R.id.tvSettingsTitle)?.apply {
+            background = fade?.let { AppearanceTheme.panel(context, 1f, 8) }
+            setPadding(18, 5, 18, 5)
+        }
+        findViewById<TextView>(R.id.tvSettingsListHeader)?.setTextColor(accent)
+        findViewById<TextView>(R.id.tvSettingsDetailHeader)?.setTextColor(accent)
+        findViewById<View>(R.id.settingsPaneDivider)?.setBackgroundColor(accent)
+        findViewById<RecyclerView>(R.id.rvSettingsOptions)?.adapter?.notifyDataSetChanged()
     }
 
     private fun openAdvanced(section: String) {
@@ -224,7 +238,7 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    data class SettingItem(val title: String, val desc: String, val iconRes: Int)
+    data class SettingItem(val title: String, val desc: String, val iconRes: Int, val tint: Int)
 
     private inner class SettingsAdapter(
         private val items: List<SettingItem>,
@@ -236,12 +250,19 @@ class SettingsActivity : AppCompatActivity() {
 
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvTitle: TextView = view.findViewById(R.id.tvSettingTitle)
+            var tint = Color.WHITE
             val ivIcon: ImageView = view.findViewById(R.id.ivSettingIcon)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
             val view = LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_settings_row, parent, false)
+            if (resources.configuration.screenWidthDp >= 600 || packageManager.hasSystemFeature("android.software.leanback")) {
+                val scale = resources.displayMetrics.density
+                val gap = (scale * 3).toInt()
+                (view.layoutParams as ViewGroup.MarginLayoutParams).apply { topMargin = gap; bottomMargin = gap }
+                view.setPadding((14*scale).toInt(), (9*scale).toInt(), (14*scale).toInt(), (9*scale).toInt())
+            }
             return ViewHolder(view)
         }
 
@@ -249,6 +270,7 @@ class SettingsActivity : AppCompatActivity() {
             val item = items[position]
             holder.tvTitle.text = item.title
             holder.ivIcon.setImageResource(item.iconRes)
+            holder.tint = item.tint
             holder.itemView.background = AppearanceTheme.settingsCardBackground(holder.itemView.context)
             holder.itemView.animate().cancel()
             holder.itemView.scaleX = 1f
@@ -281,7 +303,7 @@ class SettingsActivity : AppCompatActivity() {
             holder.tvTitle.setTextColor(color)
             ImageViewCompat.setImageTintList(
                 holder.ivIcon,
-                android.content.res.ColorStateList.valueOf(color)
+                android.content.res.ColorStateList.valueOf(if (selected && AppearanceTheme.fade(this@SettingsActivity) != null) Color.WHITE else holder.tint)
             )
         }
 

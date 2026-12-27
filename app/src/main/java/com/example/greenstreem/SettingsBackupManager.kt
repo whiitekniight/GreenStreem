@@ -94,21 +94,21 @@ object SettingsBackupManager {
         val hiddenGroups = db.groupDao().getAllHidden().first()
         root.put("hiddenGroups", JSONArray().apply {
             hiddenGroups.forEach { g ->
-                put(JSONObject().put("groupId", g.groupId).put("name", g.name))
+                put(JSONObject().put("groupId", g.groupId).put("name", g.name).put("playlistId", g.playlistId))
             }
         })
 
         val hiddenChannels = db.hiddenChannelDao().getAllHidden().first()
         root.put("hiddenChannels", JSONArray().apply {
             hiddenChannels.forEach { c ->
-                put(JSONObject().put("channelId", c.channelId).put("name", c.name))
+                put(JSONObject().put("channelId", c.channelId).put("name", c.name).put("playlistId", c.playlistId))
             }
         })
 
         val groupOrder = db.groupOrderDao().getAllOrder().first()
         root.put("groupOrder", JSONArray().apply {
             groupOrder.forEach { g ->
-                put(JSONObject().put("groupId", g.groupId).put("position", g.position))
+                put(JSONObject().put("groupId", g.groupId).put("position", g.position).put("playlistId", g.playlistId))
             }
         })
 
@@ -120,6 +120,7 @@ object SettingsBackupManager {
                         .put("channelId", c.channelId)
                         .put("groupId", c.groupId)
                         .put("position", c.position)
+                        .put("playlistId", c.playlistId)
                 )
             }
         })
@@ -276,7 +277,7 @@ object SettingsBackupManager {
         val hiddenGroupsJson = root.optJSONArray("hiddenGroups") ?: JSONArray()
         for (i in 0 until hiddenGroupsJson.length()) {
             val item = hiddenGroupsJson.optJSONObject(i) ?: continue
-            hiddenGroups.add(HiddenGroup(item.optString("groupId"), item.optString("name")))
+            hiddenGroups.add(HiddenGroup(item.optString("groupId"), item.optString("name"), item.optString("playlistId")))
         }
         if (hiddenGroups.isNotEmpty()) db.groupDao().hideGroups(hiddenGroups)
 
@@ -284,7 +285,7 @@ object SettingsBackupManager {
         val hiddenChannelsJson = root.optJSONArray("hiddenChannels") ?: JSONArray()
         for (i in 0 until hiddenChannelsJson.length()) {
             val item = hiddenChannelsJson.optJSONObject(i) ?: continue
-            hiddenChannels.add(HiddenChannel(item.optLong("channelId"), item.optString("name")))
+            hiddenChannels.add(HiddenChannel(item.optLong("channelId"), item.optString("name"), item.optString("playlistId")))
         }
         if (hiddenChannels.isNotEmpty()) db.hiddenChannelDao().hideChannels(hiddenChannels)
 
@@ -292,7 +293,7 @@ object SettingsBackupManager {
         val groupOrderJson = root.optJSONArray("groupOrder") ?: JSONArray()
         for (i in 0 until groupOrderJson.length()) {
             val item = groupOrderJson.optJSONObject(i) ?: continue
-            groupOrder.add(GroupOrder(item.optString("groupId"), item.optInt("position")))
+            groupOrder.add(GroupOrder(item.optString("groupId"), item.optInt("position"), item.optString("playlistId")))
         }
         if (groupOrder.isNotEmpty()) db.groupOrderDao().saveOrder(groupOrder)
 
@@ -304,7 +305,8 @@ object SettingsBackupManager {
                 ChannelOrder(
                     channelId = item.optLong("channelId"),
                     groupId = item.optString("groupId"),
-                    position = item.optInt("position")
+                    position = item.optInt("position"),
+                    playlistId = item.optString("playlistId")
                 )
             )
         }

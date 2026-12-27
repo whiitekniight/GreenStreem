@@ -1,14 +1,11 @@
 package com.example.greenstreem
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
 
 object M3uGroupLoader {
-    suspend fun loadLiveGroups(context: Context): List<XtreamCategory> {
-        val prefs = context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-        val url = prefs.getString("m3u_url", "").orEmpty()
+    suspend fun loadLiveGroups(url: String): List<XtreamCategory> {
         if (url.isBlank()) return emptyList()
         return withContext(Dispatchers.IO) {
             runCatching {

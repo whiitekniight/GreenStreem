@@ -16,7 +16,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-class GreenStreemApplication : Application() {
+open class GreenStreemApplication : Application() {
     private var foregroundActivity: java.lang.ref.WeakReference<Activity>? = null
     private val maintenanceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if(key=="dashboard_maintenance") Handler(Looper.getMainLooper()).post { foregroundActivity?.get()?.let { showMaintenance(it) } }

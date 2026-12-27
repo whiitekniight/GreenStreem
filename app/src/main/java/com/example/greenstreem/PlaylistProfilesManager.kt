@@ -19,13 +19,40 @@ data class PlaylistProfile(
     var secondaryEpgEnabled: Boolean = false,
     var secondaryEpgMode: Int = 0,
     var secondaryEpgUrl: String = "",
-    var secondaryEpgUrls: String = ""
+    var secondaryEpgUrls: String = "",
+    val usesCustomServer: Boolean = false
 )
 
 object PlaylistProfilesManager {
     private const val PREFS = "iptv_prefs"
     private const val KEY_PROFILES_JSON = "playlist_profiles_json"
     private const val KEY_ACTIVE_PROFILE_ID = "active_playlist_profile_id"
+    private const val KEY_LEGACY_SETTINGS_PROFILE_ID = "legacy_group_settings_profile_id"
+
+    // Existing unscoped settings belong to the original playlist.
+    @Synchronized
+    fun legacySettingsProfile(context: Context): PlaylistProfile? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val profiles = loadProfiles(context)
+        val ownerId = prefs.getString(KEY_LEGACY_SETTINGS_PROFILE_ID, null)
+        if (ownerId != null) return profiles.firstOrNull { it.id == ownerId }
+        val owner = profiles.firstOrNull { !it.usesCustomServer } ?: return null
+        prefs.edit().putString(KEY_LEGACY_SETTINGS_PROFILE_ID, owner.id).apply()
+        return owner
+    }
+
+    fun groupSettingsId(context: Context, profile: PlaylistProfile? = getActiveProfile(context)): String {
+        if (profile == null) return ""
+        return if (legacySettingsProfile(context)?.id == profile.id) "" else profile.id
+    }
+
+    fun scopedKey(key: String, playlistId: String): String =
+        if (playlistId.isEmpty()) key else "${key}_$playlistId"
+
+    fun playlistHeading(context: Context, heading: String): String {
+        val name = getActiveProfile(context)?.name?.takeIf { it.isNotBlank() } ?: return heading
+        return "$heading · $name"
+    }
     private const val KEY_SECONDARY_EPG_ENABLED = "secondary_epg_enabled"
     private const val KEY_SECONDARY_EPG_MODE = "secondary_epg_mode"
     private const val KEY_SECONDARY_EPG_URL = "secondary_epg_url"
@@ -73,7 +100,7 @@ object PlaylistProfilesManager {
         val profiles = loadProfiles(context)
         val idx = profiles.indexOfFirst { it.id == profile.id }
         if (idx == -1) {
-            copyEpgPrefsToProfile(context, profile)
+            if (!profile.usesCustomServer) copyEpgPrefsToProfile(context, profile)
             profiles.add(profile)
         } else {
             profiles[idx] = profile
@@ -86,14 +113,16 @@ object PlaylistProfilesManager {
         name: String,
         url: String,
         username: String,
-        password: String
+        password: String,
+        usesCustomServer: Boolean = false
     ): PlaylistProfile {
         return PlaylistProfile(
             id = UUID.randomUUID().toString(),
             name = name.ifBlank { "Playlist" },
             serverUrl = url,
             username = username,
-            password = password
+            password = password,
+            usesCustomServer = usesCustomServer
         )
     }
 
@@ -113,6 +142,7 @@ object PlaylistProfilesManager {
     }
 
     fun deleteProfile(context: Context, profileId: String) {
+        legacySettingsProfile(context)
         val profiles = loadProfiles(context).filterNot { it.id == profileId }
         saveProfiles(context, profiles)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

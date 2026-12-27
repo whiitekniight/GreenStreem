@@ -1,10 +1,10 @@
 package com.example.greenstreem
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
-@Entity(tableName = "hidden_channels")
+@Entity(tableName = "hidden_channels", primaryKeys = ["playlistId", "channelId"])
 data class HiddenChannel(
-    @PrimaryKey val channelId: Long,
-    val name: String
+    val channelId: Long,
+    val name: String,
+    val playlistId: String = ""
 )

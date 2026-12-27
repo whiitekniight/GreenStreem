@@ -60,8 +60,8 @@ android {
             buildConfigField("String", "BRANDED_SERVER_URL", "\"\"")
         }
         create("brandedSideload") {
-            versionCode = 143
-            versionName = "1.10.7"
+            versionCode = 144
+            versionName = "1.10.8"
             dimension = "distribution"
             applicationId = "com.example.greenstreem"
             buildConfigField("boolean", "PLAY_STORE_BUILD", "false")
@@ -113,6 +113,7 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -156,6 +157,8 @@ tasks.configureEach {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    add("brandedSideloadImplementation", "com.wireguard.android:tunnel:1.0.20260102")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
     implementation("org.nanohttpd:nanohttpd:2.3.1")

@@ -13,7 +13,24 @@ import androidx.appcompat.widget.SwitchCompat
 object AppearanceTheme {
     private const val KEY_ACCENT = "appearance_accent"
 
+    data class Fade(val name: String, val start: Int, val end: Int, val accent: Int)
+    val fades = listOf(
+        Fade("Studio · Blue to purple", 0xff2055dd.toInt(), 0xff843bd3.toInt(), 0xff8ac6ff.toInt()),
+        Fade("Lagoon · Teal to blue", 0xff007e77.toInt(), 0xff2148c5.toInt(), 0xff61e7e3.toInt()),
+        Fade("Sunset · Orange to pink", 0xffbe501a.toInt(), 0xffb51e72.toInt(), 0xffffb985.toInt()),
+        Fade("Orchid · Purple to rose", 0xff6431cc.toInt(), 0xffbc287c.toInt(), 0xffe6a7ff.toInt()),
+        Fade("Forest · Green to teal", 0xff187d3e.toInt(), 0xff006779.toInt(), 0xff69f9ad.toInt())
+    )
+    fun fade(context: Context) = fades.getOrNull(context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, 0) - 11)
+    fun panel(context: Context, intensity: Float = 1f, radius: Int = 0, palette: Fade = fade(context) ?: fades.first()): GradientDrawable {
+        fun shade(color: Int) = androidx.core.graphics.ColorUtils.blendARGB(0xff080f1c.toInt(), color, intensity)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(shade(palette.start), shade(palette.end))).apply {
+            cornerRadius = context.dp(radius).toFloat()
+        }
+    }
+
     fun accentColor(context: Context): Int {
+        fade(context)?.let { return it.accent }
         return when (context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, 0)) {
             1 -> Color.parseColor("#2196F3")
             2 -> Color.parseColor("#FF9800")
@@ -42,6 +59,11 @@ object AppearanceTheme {
             setColor(Color.parseColor("#101820"))
             setStroke(context.dp(1), accentColor(context))
         }
+        fade(context)?.let {
+            focused.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            focused.colors = intArrayOf(it.start, it.end)
+            focused.setStroke(context.dp(2), Color.WHITE)
+        }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(android.R.attr.state_pressed), focused)
@@ -63,6 +85,11 @@ object AppearanceTheme {
             cornerRadius = context.dp(8).toFloat()
             setColor(Color.parseColor("#1C252E"))
             setStroke(context.dp(1), Color.parseColor("#46535F"))
+        }
+        fade(context)?.let {
+            active.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            active.colors = intArrayOf(it.start, it.end)
+            active.setStroke(context.dp(2), Color.WHITE)
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), active)
@@ -110,6 +137,11 @@ object AppearanceTheme {
             setColor(Color.parseColor("#242424"))
             setStroke(context.dp(1), Color.parseColor("#303030"))
         }
+        fade(context)?.let {
+            focused.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            focused.colors = intArrayOf(it.start, it.end)
+            focused.setStroke(context.dp(2), Color.WHITE)
+        }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
@@ -127,6 +159,10 @@ object AppearanceTheme {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = context.dp(8).toFloat()
             setColor(Color.TRANSPARENT)
+        }
+        fade(context)?.let {
+            focused.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            focused.setStroke(context.dp(2), Color.WHITE)
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
@@ -147,6 +183,11 @@ object AppearanceTheme {
             setColor(Color.parseColor("#CC111923"))
             setStroke(context.dp(1), Color.parseColor("#33414F"))
         }
+        fade(context)?.let {
+            focused.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            focused.colors = intArrayOf(it.start, it.end)
+            focused.setStroke(context.dp(2), Color.WHITE)
+        }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
@@ -166,6 +207,11 @@ object AppearanceTheme {
             setColor(Color.parseColor("#101820"))
             setStroke(context.dp(1), Color.parseColor("#283441"))
         }
+        fade(context)?.let {
+            focused.orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            focused.colors = intArrayOf(it.start, it.end)
+            focused.setStroke(context.dp(2), Color.WHITE)
+        }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
@@ -177,7 +223,7 @@ object AppearanceTheme {
             setColor(Color.parseColor("#33FFFFFF"))
         }
         val progress = ClipDrawable(
-            GradientDrawable().apply { setColor(accentColor(context)) },
+            fade(context)?.let { panel(context) } ?: GradientDrawable().apply { setColor(accentColor(context)) },
             Gravity.START,
             ClipDrawable.HORIZONTAL
         )

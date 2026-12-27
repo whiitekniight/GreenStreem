@@ -58,6 +58,12 @@ class AdvancedSettingsActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        findViewById<android.view.ViewGroup>(android.R.id.content)?.findViewWithTag<android.view.View>("screen_back")?.background = AppearanceTheme.buttonBackground(this)
+        findViewById<TextView>(R.id.tvPlaylistSettingsTitle)?.apply {
+            background = AppearanceTheme.fade(context)?.let { AppearanceTheme.panel(context, 1f, 8) }
+            setPadding(20, 6, 20, 6)
+            setTextColor(android.graphics.Color.WHITE)
+        }
         val labels = specs.map { spec ->
             when (spec) {
                 is Spec.ProInfo -> spec.title
@@ -103,6 +109,14 @@ class AdvancedSettingsActivity : AppCompatActivity() {
 
     private fun showChoiceDialog(spec: Spec.Choice) {
         val current = prefs.getInt(spec.key, spec.defaultIndex).coerceIn(spec.options.indices)
+        if (spec.key == "appearance_accent") {
+            ColorPicker.show(this, spec.options, current) { index ->
+                prefs.edit().putInt(spec.key, index).apply()
+                render()
+                rvOptions.post { rvOptions.findViewHolderForAdapterPosition(specs.indexOf(spec))?.itemView?.requestFocus() }
+            }
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle(spec.title)
             .setSingleChoiceItems(spec.options.toTypedArray(), current) { dialog, which ->
@@ -475,7 +489,7 @@ class AdvancedSettingsActivity : AppCompatActivity() {
                 Spec.Choice("appearance_list_density", "List density", listOf("Compact", "Comfortable", "Large"), 1),
                 Spec.Choice(
                     "appearance_accent",
-                    "Accent color",
+                    "Color theme",
                     listOf(
                         "Green",
                         "Blue",
@@ -488,7 +502,7 @@ class AdvancedSettingsActivity : AppCompatActivity() {
                         "Neon Red",
                         "Teal",
                         "Lavender"
-                    ),
+                    ) + AppearanceTheme.fades.map { it.name },
                     0
                 ),
                 Spec.Choice("appearance_ui_transparency", "User interface transparency", listOf("0%", "20%", "40%", "60%", "80%"), 1),

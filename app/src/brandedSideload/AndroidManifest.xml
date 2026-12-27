@@ -2,8 +2,39 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <application
+    <!-- On API 23 the tunnel service and in-player controls are disabled. -->
+    <uses-sdk tools:overrideLibrary="com.wireguard.android.tunnel" />
+    <queries>
+        <package android:name="org.airvpn.eddie" />
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <package android:name="com.nordvpn.android" />
+        <package android:name="com.surfshark.vpnclient.android" />
+        <package android:name="ch.protonvpn.android" />
+        <package android:name="net.mullvad.mullvadvpn" />
+        <package android:name="com.privateinternetaccess.android" />
+        <package android:name="com.windscribe.vpn" />
+        <package android:name="com.expressvpn.vpn" />
+        <package android:name="com.gaditek.purevpnics" />
+        <package android:name="net.torguard.openvpn.client" />
+        <package android:name="com.pvpn.privatevpn" />
+        <package android:name="io.privado.android" />
+        <package android:name="com.digitalThinking.slickvpn" />
+        <package android:name="com.ixolit.ipvanish" />
+        <package android:name="com.goldenfrog.vyprvpn.app" />
+        <package android:name="com.vpn.fastestvpnservice" />
+        <package android:name="com.hidemyass.hidemyassprovpn" />
+        <package android:name="net.openvpn.openvpn" />
+    </queries>
+    <application android:name=".BrandedApplication"
         android:icon="@mipmap/ic_phone_launcher"
         android:roundIcon="@mipmap/ic_phone_launcher"
-        tools:replace="android:icon" />
+        tools:replace="android:icon,android:name">
+        <service android:name="com.wireguard.android.backend.GoBackend$VpnService" android:enabled="@bool/has_player_vpn">
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false"/>
+        </service>
+        <activity android:name=".VpnSettingsActivity" android:exported="false" android:theme="@style/Theme.GreenStreem.NoActionBar" />
+    </application>
 </manifest>

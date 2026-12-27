@@ -8,21 +8,23 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.room.withTransaction
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import retrofit2.Call
-import retrofit2.Callback
-import retrofit2.Response
 import java.util.Collections
 
 class GroupSortingActivity : AppCompatActivity() {
 
     private lateinit var rvGroups: RecyclerView
     private lateinit var db: AppDatabase
+    private val editor by lazy {
+        PlaylistEditor(this, PlaylistEditor.profile(this, intent.getStringExtra(PlaylistEditor.EXTRA_PROFILE_ID)))
+    }
+    private val playlistId get() = editor.scopeId
     private var sortedCategories: MutableList<XtreamCategory> = mutableListOf()
     private var adapter: GroupSortAdapter? = null
     private var itemTouchHelper: ItemTouchHelper? = null
@@ -31,14 +33,15 @@ class GroupSortingActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (!ProFeatureGate.require(this, "Group sorting is available in GreenStreem Pro.")) return
         setContentView(R.layout.activity_manage_groups)
-        ScreenBack.install(this)
+        ScreenBack.bind(this, findViewById(R.id.btnGroupsBack))
 
         // Set screen title and hide bulk action buttons
-        findViewById<TextView>(R.id.tvTitle)?.text = "Sort Groups"
+        findViewById<TextView>(R.id.tvTitle).text = "Sort Groups"
+        findViewById<View>(R.id.swAutoShowNewGroups).visibility = View.GONE
+        PlaylistEditor.bindSortingPicker(this, editor.profile?.id)
         findViewById<View>(R.id.llBulkActions)?.visibility = View.GONE
 
         db = AppDatabase.getDatabase(this)
-        XtreamManager.initFromPrefs(this)
         
         rvGroups = findViewById(R.id.rvGroups)
         rvGroups.layoutManager = LinearLayoutManager(this)
@@ -47,28 +50,22 @@ class GroupSortingActivity : AppCompatActivity() {
     }
 
     private fun fetchAndDisplayVisibleGroups() {
-        if (isPlainM3uPlaylist()) {
-            lifecycleScope.launch {
-                val rawCategories = M3uGroupLoader.loadLiveGroups(this@GroupSortingActivity)
-                displaySortableGroups(rawCategories)
+        lifecycleScope.launch {
+            val categories = try {
+                editor.loadLiveGroups()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(this@GroupSortingActivity, "Could not load groups", android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
             }
-            return
+            displaySortableGroups(categories)
         }
-        val service = XtreamManager.getService() ?: return
-        service.getLiveCategories(XtreamManager.username, XtreamManager.password)
-            .enqueue(object : Callback<List<XtreamCategory>> {
-                override fun onResponse(call: Call<List<XtreamCategory>>, response: Response<List<XtreamCategory>>) {
-                    if (response.isSuccessful) {
-                        lifecycleScope.launch { displaySortableGroups(response.body() ?: emptyList()) }
-                    }
-                }
-                override fun onFailure(call: Call<List<XtreamCategory>>, t: Throwable) {}
-            })
     }
 
     private suspend fun displaySortableGroups(rawCategories: List<XtreamCategory>) {
-        val hiddenIds = db.groupDao().getAllHidden().first().map { it.groupId }.toSet()
-        val savedOrder = db.groupOrderDao().getAllOrder().first().associateBy({ it.groupId }, { it.position })
+        val hiddenIds = db.groupDao().getAllHidden(playlistId).first().map { it.groupId }.toSet()
+        val savedOrder = db.groupOrderDao().getAllOrder(playlistId).first().associateBy({ it.groupId }, { it.position })
 
         sortedCategories = rawCategories.filter { it.id !in hiddenIds }
             .sortedBy { savedOrder[it.id] ?: Int.MAX_VALUE }
@@ -97,18 +94,15 @@ class GroupSortingActivity : AppCompatActivity() {
         }
     }
 
-    private fun isPlainM3uPlaylist(): Boolean {
-        val prefs = getSharedPreferences("iptv_prefs", MODE_PRIVATE)
-        return prefs.getString("playlist_type", "xtream") == "m3u"
-    }
-
     private fun saveOrder() {
         lifecycleScope.launch {
             val orders = sortedCategories.mapIndexed { index, category ->
-                GroupOrder(category.id, index)
+                GroupOrder(category.id, index, playlistId)
             }
-            db.groupOrderDao().clearAllOrder()
-            db.groupOrderDao().saveOrder(orders)
+            db.withTransaction {
+                db.groupOrderDao().clearAllOrder(playlistId)
+                db.groupOrderDao().saveOrder(orders)
+            }
             markGroupsChanged()
         }
     }

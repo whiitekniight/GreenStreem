@@ -14,24 +14,26 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import retrofit2.Call
-import retrofit2.Callback
-import retrofit2.Response
+import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import android.widget.Toast
 
 class ManageGroupsActivity : AppCompatActivity() {
 
     private lateinit var rvGroups: RecyclerView
     private lateinit var db: AppDatabase
+    private lateinit var editor: PlaylistEditor
+    private var loadJob: Job? = null
     private var allCategories: List<XtreamCategory> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!ProFeatureGate.require(this, "Group management is available in GreenStreem Pro.")) return
         setContentView(R.layout.activity_manage_groups)
-        ScreenBack.install(this)
+        ScreenBack.bind(this, findViewById(R.id.btnGroupsBack))
 
         db = AppDatabase.getDatabase(this)
-        XtreamManager.initFromPrefs(this)
         
         rvGroups = findViewById(R.id.rvGroups)
         rvGroups.layoutManager = LinearLayoutManager(this)
@@ -53,56 +55,67 @@ class ManageGroupsActivity : AppCompatActivity() {
             setOnFocusChangeListener { _, focused ->
                 setTextColor(AppearanceTheme.settingsCardTextColor(this@ManageGroupsActivity, focused))
             }
-            isChecked = NewGroupVisibility.autoShow(this@ManageGroupsActivity)
-            isEnabled = false
+        }
+
+        val id = savedInstanceState?.getString(PlaylistEditor.EXTRA_PROFILE_ID)
+            ?: intent.getStringExtra(PlaylistEditor.EXTRA_PROFILE_ID)
+        editPlaylist(PlaylistEditor.profile(this, id))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (::editor.isInitialized) outState.putString(PlaylistEditor.EXTRA_PROFILE_ID, editor.profile?.id)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun editPlaylist(profile: PlaylistProfile?) {
+        loadJob?.cancel()
+        val target = PlaylistEditor(this, profile)
+        editor = target
+        allCategories = emptyList()
+        rvGroups.adapter = null
+        setGroupActionsEnabled(false)
+        PlaylistEditor.bindPicker(this, profile?.id) { selected ->
+            if (selected.id != editor.profile?.id) editPlaylist(selected)
+        }
+        findViewById<SwitchCompat>(R.id.swAutoShowNewGroups).apply {
+            setOnCheckedChangeListener(null)
+            isChecked = NewGroupVisibility.autoShow(this@ManageGroupsActivity, target.scopeId)
             setOnCheckedChangeListener { _, enabled ->
-                NewGroupVisibility.setAutoShow(this@ManageGroupsActivity, enabled)
+                NewGroupVisibility.setAutoShow(this@ManageGroupsActivity, target.scopeId, enabled)
                 markGroupsChanged()
             }
         }
-
-        fetchAndDisplayGroups()
-    }
-
-    private fun fetchAndDisplayGroups() {
-        if (isPlainM3uPlaylist()) {
-            lifecycleScope.launch {
-                allCategories = M3uGroupLoader.loadLiveGroups(this@ManageGroupsActivity)
-                refreshList()
+        loadJob = lifecycleScope.launch {
+            val categories = try {
+                target.loadLiveGroups()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@ManageGroupsActivity, "Could not load groups for this playlist", Toast.LENGTH_SHORT).show()
+                return@launch
             }
-            return
+            NewGroupVisibility.recordGroups(this@ManageGroupsActivity, categories, target.scopeId, target.identity)
+            showGroups(target, categories)
         }
-        val service = XtreamManager.getService() ?: return
-        
-        service.getLiveCategories(XtreamManager.username, XtreamManager.password)
-            .enqueue(object : Callback<List<XtreamCategory>> {
-                override fun onResponse(call: Call<List<XtreamCategory>>, response: Response<List<XtreamCategory>>) {
-                    if (response.isSuccessful) {
-                        allCategories = response.body() ?: emptyList()
-                        refreshList()
-                    }
-                }
-                override fun onFailure(call: Call<List<XtreamCategory>>, t: Throwable) {}
-            })
     }
 
-    private fun isPlainM3uPlaylist(): Boolean {
-        val prefs = getSharedPreferences("iptv_prefs", MODE_PRIVATE)
-        return prefs.getString("playlist_type", "xtream") == "m3u"
+    private fun setGroupActionsEnabled(enabled: Boolean) {
+        findViewById<Button>(R.id.btnHideAll).isEnabled = enabled
+        findViewById<Button>(R.id.btnUnhideAll).isEnabled = enabled
+        findViewById<SwitchCompat>(R.id.swAutoShowNewGroups).isEnabled = enabled
     }
 
-    private fun refreshList() {
-        lifecycleScope.launch {
-            NewGroupVisibility.recordGroups(this@ManageGroupsActivity, allCategories)
-            findViewById<SwitchCompat>(R.id.swAutoShowNewGroups).isEnabled = allCategories.isNotEmpty()
-            val hiddenIds = db.groupDao().getAllHidden().first().map { it.groupId }.toSet()
-            rvGroups.adapter = GroupToggleAdapter(
-                allCategories,
-                hiddenIds,
-                onToggle = { category, isVisible -> toggleGroup(category, isVisible) },
-                onFocused = { position -> centerGroupPosition(position) }
-            )
-        }
+    private suspend fun showGroups(target: PlaylistEditor, categories: List<XtreamCategory>) {
+        val hiddenIds = db.groupDao().getAllHidden(target.scopeId).first().map { it.groupId }.toSet()
+        if (editor !== target) return
+        allCategories = categories
+        setGroupActionsEnabled(categories.isNotEmpty())
+        rvGroups.adapter = GroupToggleAdapter(
+            categories,
+            hiddenIds,
+            onToggle = { category, isVisible -> toggleGroup(target, category, isVisible) },
+            onFocused = { position -> centerGroupPosition(position) }
+        )
     }
 
     private fun centerGroupPosition(position: Int) {
@@ -119,28 +132,32 @@ class ManageGroupsActivity : AppCompatActivity() {
     }
 
     private fun bulkAction(showAll: Boolean) {
+        val target = editor
+        val categories = allCategories
+        val groups = categories.map { HiddenGroup(it.id, it.name, target.scopeId) }
         lifecycleScope.launch {
-            allCategories.forEach { category ->
-                if (showAll) {
-                    db.groupDao().showGroup(HiddenGroup(category.id, category.name))
-                } else {
-                    db.groupDao().hideGroup(HiddenGroup(category.id, category.name))
-                }
+            db.withTransaction {
+                if (showAll) groups.forEach { db.groupDao().showGroup(it) }
+                else db.groupDao().hideGroups(groups)
             }
             markGroupsChanged()
-            refreshList()
+            showGroups(target, categories)
         }
     }
 
-    private fun toggleGroup(category: XtreamCategory, isVisible: Boolean) {
+    private fun toggleGroup(target: PlaylistEditor, category: XtreamCategory, isVisible: Boolean) {
+        val categories = allCategories
+        val group = HiddenGroup(category.id, category.name, target.scopeId)
         lifecycleScope.launch {
-            runCatching {
-                if (isVisible) db.groupDao().showGroup(HiddenGroup(category.id, category.name))
-                else db.groupDao().hideGroup(HiddenGroup(category.id, category.name))
+            try {
+                if (isVisible) db.groupDao().showGroup(group)
+                else db.groupDao().hideGroup(group)
                 markGroupsChanged()
-            }.onFailure {
-                android.widget.Toast.makeText(this@ManageGroupsActivity,"Could not save group visibility. Please try again.",android.widget.Toast.LENGTH_LONG).show()
-                refreshList()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@ManageGroupsActivity, "Could not save group visibility. Please try again.", Toast.LENGTH_LONG).show()
+                showGroups(target, categories)
             }
         }
     }

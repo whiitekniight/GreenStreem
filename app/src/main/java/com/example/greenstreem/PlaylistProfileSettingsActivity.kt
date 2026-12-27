@@ -2,6 +2,7 @@ package com.example.greenstreem
 
 import android.content.Context
 import android.os.Bundle
+import android.widget.TextView
 import android.text.InputType
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
@@ -20,6 +21,7 @@ class PlaylistProfileSettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_playlist_settings)
         ScreenBack.install(this)
+        findViewById<TextView>(R.id.tvPlaylistSettingsTitle).text = PlaylistProfilesManager.playlistHeading(this, "Playlist Settings")
         prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
 
         rvOptions = findViewById(R.id.rvPlaylistOptions)
@@ -34,7 +36,7 @@ class PlaylistProfileSettingsActivity : AppCompatActivity() {
             "Enable playlist: ${onOff(prefs.getBoolean(KEY_PLAYLIST_ENABLED, true))}",
             "Playlist name: ${prefs.getString("playlist_name", "Playlist") ?: "Playlist"}"
         )
-        if (!BuildConfig.BRANDED_SERVER_LOCKED) {
+        if (!BuildConfig.BRANDED_SERVER_LOCKED || PlaylistProfilesManager.getActiveProfile(this)?.usesCustomServer == true) {
             rows += "Server URL: ${prefs.getString("server_url", "") ?: ""}"
         }
         rows += listOf(

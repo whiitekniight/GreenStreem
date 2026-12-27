@@ -97,7 +97,7 @@ class MainFragment : BrowseSupportFragment() {
         
         lifecycleScope.launch {
             val hiddenIds = if (ProEntitlement.isProUnlocked(requireContext())) {
-                db.groupDao().getAllHidden().first().map { it.groupId }.toSet()
+                db.groupDao().getAllHidden(PlaylistProfilesManager.groupSettingsId(requireContext())).first().map { it.groupId }.toSet()
             } else {
                 emptySet()
             }

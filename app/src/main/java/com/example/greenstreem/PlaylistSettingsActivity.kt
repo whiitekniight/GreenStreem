@@ -2,6 +2,7 @@ package com.example.greenstreem
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -16,21 +17,22 @@ class PlaylistSettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_playlist_settings)
         ScreenBack.install(this)
+        findViewById<TextView>(R.id.tvPlaylistSettingsTitle).text = PlaylistProfilesManager.playlistHeading(this, "Playlist Settings")
 
         val rvOptions = findViewById<RecyclerView>(R.id.rvPlaylistOptions)
         rvOptions.layoutManager = LinearLayoutManager(this)
 
-        val options = listOf(
-            "Add playlist",
-            "Manage playlists",
-            "Current playlist settings",
-            "Update all playlists"
-        )
+        val options = buildList {
+            if (!BuildConfig.BRANDED_SERVER_LOCKED) add("Add playlist")
+            add("Manage playlists")
+            add("Current playlist settings")
+            add("Update all playlists")
+        }
 
         rvOptions.adapter = SimpleSettingsAdapter(options) { selection ->
             when (selection) {
                 "Add playlist" -> {
-                    startActivity(Intent(this, SetupActivity::class.java))
+                    startActivity(SetupActivity.addPlaylistIntent(this))
                 }
                 "Manage playlists" -> {
                     startActivity(Intent(this, PlaylistManagerActivity::class.java))

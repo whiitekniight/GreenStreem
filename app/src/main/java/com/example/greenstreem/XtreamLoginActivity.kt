@@ -7,17 +7,18 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
 
 class XtreamLoginActivity : AppCompatActivity() {
 
-    private var editingProfileId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,9 +30,26 @@ class XtreamLoginActivity : AppCompatActivity() {
         val etPassword = findViewById<EditText>(R.id.etPassword)
         val btnLogin = findViewById<Button>(R.id.btnLogin)
         val progressBar = findViewById<ProgressBar>(R.id.loginProgressBar)
-        editingProfileId = intent.getStringExtra("edit_profile_id")
+        val editingProfileId = intent.getStringExtra("edit_profile_id")
+        val existingProfile = editingProfileId?.let { id ->
+            PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.id == id }
+        }
+        if (editingProfileId != null && existingProfile == null) {
+            Toast.makeText(this, "Playlist no longer exists", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val usesCustomServer = BuildConfig.BRANDED_SERVER_LOCKED && (
+            existingProfile?.usesCustomServer == true
+        )
+        val lockServer = BuildConfig.BRANDED_SERVER_LOCKED && !usesCustomServer
         val brandedServerUrl = BuildConfig.BRANDED_SERVER_URL.trim()
-        if (BuildConfig.BRANDED_SERVER_LOCKED && brandedServerUrl.isNotBlank()) {
+        if (usesCustomServer) {
+            findViewById<TextView>(R.id.tvTitle).text =
+                if (existingProfile == null) "Add custom playlist" else "Edit custom playlist"
+            findViewById<TextView>(R.id.tvServerLabel).text = "Server / DNS URL"
+        }
+        if (lockServer && brandedServerUrl.isNotBlank()) {
             findViewById<View>(R.id.tvNameLabel).visibility = View.GONE
             etName.visibility = View.GONE
             findViewById<View>(R.id.tvServerLabel).visibility = View.GONE
@@ -40,18 +58,15 @@ class XtreamLoginActivity : AppCompatActivity() {
             etUrl.setText(brandedServerUrl)
         }
 
-        if (editingProfileId != null) {
-            val profile = PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.id == editingProfileId }
-            if (profile != null) {
-                etName.setText(profile.name)
-                etUrl.setText(if (BuildConfig.BRANDED_SERVER_LOCKED) brandedServerUrl else profile.serverUrl)
-                etUsername.setText(profile.username)
-                etPassword.setText(profile.password)
-            }
+        if (existingProfile != null) {
+            etName.setText(existingProfile.name)
+            etUrl.setText(if (lockServer) brandedServerUrl else existingProfile.serverUrl)
+            etUsername.setText(existingProfile.username)
+            etPassword.setText(existingProfile.password)
         }
 
         var pairingRestoreCode = ""
-        if (BuildConfig.BRANDED_SERVER_LOCKED && editingProfileId == null &&
+        if (lockServer && existingProfile == null &&
             PlaylistProfilesManager.getActiveProfile(this) == null) {
             BrandedTvPairing(this).show { user, password, restoreCode ->
                 pairingRestoreCode = restoreCode
@@ -62,8 +77,10 @@ class XtreamLoginActivity : AppCompatActivity() {
         }
 
         btnLogin.setOnClickListener {
-            val name = etName.text.toString().ifBlank { "GreenStreem" }
-            val url = if (BuildConfig.BRANDED_SERVER_LOCKED) brandedServerUrl else etUrl.text.toString()
+            val name = etName.text.toString().trim().ifBlank {
+                if (usesCustomServer) "Custom playlist" else "GreenStreem"
+            }
+            val url = if (lockServer) brandedServerUrl else etUrl.text.toString().trim()
             val username = etUsername.text.toString()
             val password = etPassword.text.toString()
 
@@ -72,13 +89,18 @@ class XtreamLoginActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            if (usesCustomServer && !isValidServerUrl(url)) {
+                etUrl.error = "Enter a valid HTTP or HTTPS server URL"
+                etUrl.requestFocus()
+                return@setOnClickListener
+            }
+
             // Show loading
             progressBar.visibility = View.VISIBLE
             btnLogin.isEnabled = false
 
-            // Safety: Initialize manager BEFORE calling the service
-            XtreamManager.init(url)
-            val service = XtreamManager.getService()
+            // Keep the active playlist connected until this login succeeds.
+            val service = XtreamManager.loginService(url)
             
             if (service == null) {
                 progressBar.visibility = View.GONE
@@ -117,7 +139,10 @@ class XtreamLoginActivity : AppCompatActivity() {
                                         Toast.makeText(this@XtreamLoginActivity, "Service connected. Cloud restore failed: ${error.message}", Toast.LENGTH_LONG).show()
                                     }
                                 }
-                                saveCredentials(name, url, username, password, reuseProfile = restoreCode.isNotBlank())
+                                saveCredentials(
+                                    name, url, username, password, existingProfile, usesCustomServer,
+                                    reuseProfile = restoreCode.isNotBlank()
+                                )
                                 val intent = Intent(this@XtreamLoginActivity, MainActivity::class.java)
                                 intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                                 startActivity(intent)
@@ -140,14 +165,25 @@ class XtreamLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveCredentials(name: String, url: String, user: String, pass: String, reuseProfile: Boolean = false) {
-        val existing = editingProfileId?.let { id ->
-            PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.id == id }
-        }
+    private fun isValidServerUrl(url: String): Boolean {
+        val address = if ("://" in url) url else "http://$url"
+        val parsed = address.toHttpUrlOrNull() ?: return false
+        return parsed.username.isEmpty() && parsed.password.isEmpty() &&
+            parsed.query == null && parsed.fragment == null
+    }
+
+    private fun saveCredentials(
+        name: String, url: String, user: String, pass: String, existing: PlaylistProfile?,
+        usesCustomServer: Boolean, reuseProfile: Boolean
+    ) {
         val restored = if (reuseProfile) {
-            PlaylistProfilesManager.loadProfiles(this).firstOrNull { it.username.equals(user, ignoreCase = true) }
+            PlaylistProfilesManager.loadProfiles(this).firstOrNull {
+                !it.usesCustomServer && it.username.equals(user, ignoreCase = true)
+            }
         } else null
-        val profile = existing ?: restored ?: PlaylistProfilesManager.createProfile(name, url, user, pass)
+        val profile = existing ?: restored ?: PlaylistProfilesManager.createProfile(
+            name, url, user, pass, usesCustomServer
+        )
         profile.name = if (name.isBlank()) "Playlist" else name
         profile.serverUrl = url
         profile.username = user
@@ -165,4 +201,5 @@ class XtreamLoginActivity : AppCompatActivity() {
             .remove("m3u_url")
             .apply()
     }
+
 }

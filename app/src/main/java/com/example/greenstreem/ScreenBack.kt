@@ -6,9 +6,14 @@ import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 
 internal object ScreenBack {
-    fun button(activity: AppCompatActivity) = Button(activity).apply {
-        text = "‹ Back"; isAllCaps = false; setTextColor(android.graphics.Color.WHITE)
-        backgroundTintList = null; background = AppearanceTheme.buttonBackground(activity)
+    fun button(activity: AppCompatActivity) = Button(activity).also { bind(activity, it) }
+
+    fun bind(activity: AppCompatActivity, button: Button) = with(button) {
+        text = "‹ Back"
+        isAllCaps = false
+        setTextColor(android.graphics.Color.WHITE)
+        backgroundTintList = null
+        background = AppearanceTheme.buttonBackground(activity)
         setOnClickListener { activity.onBackPressedDispatcher.onBackPressed() }
         contentDescription = "Back to previous screen"
     }

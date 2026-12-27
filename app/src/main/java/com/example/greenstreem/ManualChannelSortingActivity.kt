@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.room.withTransaction
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,6 +25,10 @@ import java.util.Collections
 class ManualChannelSortingActivity : AppCompatActivity() {
 
     private lateinit var db: AppDatabase
+    private val editor by lazy {
+        PlaylistEditor(this, PlaylistEditor.profile(this, intent.getStringExtra(PlaylistEditor.EXTRA_PROFILE_ID)))
+    }
+    private val playlistId get() = editor.scopeId
     private lateinit var rvChannels: RecyclerView
     private var liveCategories: List<XtreamCategory> = emptyList()
     private var selectedCategoryId: String? = null
@@ -36,14 +41,15 @@ class ManualChannelSortingActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (!ProFeatureGate.require(this, "Manual channel sorting is available in GreenStreem Pro.")) return
         setContentView(R.layout.activity_manage_groups)
+        ScreenBack.bind(this, findViewById(R.id.btnGroupsBack))
 
         db = AppDatabase.getDatabase(this)
-        XtreamManager.initFromPrefs(this)
 
         val title = findViewById<TextView>(R.id.tvTitle)
         val btnPrimary = findViewById<Button>(R.id.btnHideAll)
         val btnSecondary = findViewById<Button>(R.id.btnUnhideAll)
-        title.text = "Manual Channel Sorting"
+        title.text = editor.heading("Manual Channel Sorting")
+        findViewById<View>(R.id.swAutoShowNewGroups).visibility = View.GONE
         btnPrimary.text = "Change Group"
         btnSecondary.visibility = View.GONE
         btnPrimary.apply {
@@ -67,14 +73,14 @@ class ManualChannelSortingActivity : AppCompatActivity() {
     }
 
     private fun fetchGroupsAndOpenSavedGroup() {
-        val service = XtreamManager.getService() ?: return
-        service.getLiveCategories(XtreamManager.username, XtreamManager.password)
+        val service = editor.service ?: return
+        service.getLiveCategories(editor.username, editor.password)
             .enqueue(object : Callback<List<XtreamCategory>> {
                 override fun onResponse(call: Call<List<XtreamCategory>>, response: Response<List<XtreamCategory>>) {
                     if (!response.isSuccessful) return
                     liveCategories = listOf(FAVORITES_CATEGORY) + response.body().orEmpty()
                     val saved = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-                        .getString(KEY_MANUAL_SORT_GROUP_ID, null)
+                        .getString(PlaylistProfilesManager.scopedKey(KEY_MANUAL_SORT_GROUP_ID, playlistId), null)
                     val initial = liveCategories.firstOrNull { it.id == saved } ?: liveCategories.firstOrNull()
                     if (initial != null) {
                         loadChannelsForGroup(initial)
@@ -101,10 +107,10 @@ class ManualChannelSortingActivity : AppCompatActivity() {
     private fun loadChannelsForGroup(category: XtreamCategory) {
         selectedCategoryId = category.id
         selectedCategoryName = category.name
-        findViewById<TextView>(R.id.tvTitle).text = "Sort Channels: ${category.name}"
+        findViewById<TextView>(R.id.tvTitle).text = editor.heading("Sort Channels: ${category.name}")
         getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_MANUAL_SORT_GROUP_ID, category.id)
+            .putString(PlaylistProfilesManager.scopedKey(KEY_MANUAL_SORT_GROUP_ID, playlistId), category.id)
             .apply()
 
         if (category.id == FAVORITES_CATEGORY.id) {
@@ -125,14 +131,14 @@ class ManualChannelSortingActivity : AppCompatActivity() {
             return
         }
 
-        val service = XtreamManager.getService() ?: return
+        val service = editor.service ?: return
 
-        service.getLiveStreams(XtreamManager.username, XtreamManager.password, category.id)
+        service.getLiveStreams(editor.username, editor.password, category.id)
             .enqueue(object : Callback<List<XtreamLiveStream>> {
                 override fun onResponse(call: Call<List<XtreamLiveStream>>, response: Response<List<XtreamLiveStream>>) {
                     if (!response.isSuccessful) return
                     lifecycleScope.launch {
-                        val hidden = db.hiddenChannelDao().getAllHidden().first().map { it.channelId }.toSet()
+                        val hidden = db.hiddenChannelDao().getAllHidden(playlistId).first().map { it.channelId }.toSet()
                         val mapped = response.body().orEmpty()
                             .filter { it.streamId.toLong() !in hidden }
                             .map { stream ->
@@ -155,7 +161,7 @@ class ManualChannelSortingActivity : AppCompatActivity() {
     }
 
     private suspend fun showChannelsInSavedOrder(groupId: String, mapped: List<Channel>) {
-        val orderMap = db.channelOrderDao().getOrderForGroup(groupId).first()
+        val orderMap = db.channelOrderDao().getOrderForGroup(groupId, playlistId).first()
             .associateBy({ it.channelId }, { it.position })
         val sorted = mapped.sortedWith(
             compareBy<Channel> { orderMap[it.id] ?: Int.MAX_VALUE }
@@ -169,12 +175,14 @@ class ManualChannelSortingActivity : AppCompatActivity() {
 
     private fun saveOrder() {
         val groupId = selectedCategoryId ?: return
+        val orders = channels.mapIndexed { index, channel ->
+            ChannelOrder(channel.id, groupId, index, playlistId)
+        }
         lifecycleScope.launch {
-            db.channelOrderDao().clearGroupOrder(groupId)
-            val orders = channels.mapIndexed { index, channel ->
-                ChannelOrder(channel.id, groupId, index)
+            db.withTransaction {
+                db.channelOrderDao().clearGroupOrder(groupId, playlistId)
+                db.channelOrderDao().saveOrder(orders)
             }
-            db.channelOrderDao().saveOrder(orders)
         }
     }
 

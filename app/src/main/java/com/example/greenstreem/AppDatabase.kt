@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         XmltvAliasEntity::class,
         XmltvProgramEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,7 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "iptv_database"
                 )
-                .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .fallbackToDestructiveMigration()
                 .build()
                 INSTANCE = instance
@@ -109,6 +109,28 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_xmltv_programs_channelKey_startTimestamp ON xmltv_programs(channelKey, startTimestamp)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_xmltv_programs_channelKey_stopTimestamp ON xmltv_programs(channelKey, stopTimestamp)")
+            }
+        }
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addPlaylistScope(db, "hidden_groups", "groupId TEXT NOT NULL, name TEXT NOT NULL",
+                    "groupId, name", "groupId")
+                addPlaylistScope(db, "group_order", "groupId TEXT NOT NULL, position INTEGER NOT NULL",
+                    "groupId, position", "groupId")
+                addPlaylistScope(db, "hidden_channels", "channelId INTEGER NOT NULL, name TEXT NOT NULL",
+                    "channelId, name", "channelId")
+                addPlaylistScope(db, "channel_order", "channelId INTEGER NOT NULL, groupId TEXT NOT NULL, position INTEGER NOT NULL",
+                    "channelId, groupId, position", "channelId, groupId")
+            }
+
+            private fun addPlaylistScope(
+                db: SupportSQLiteDatabase, table: String, columns: String, fields: String, key: String
+            ) {
+                db.execSQL("CREATE TABLE ${table}_scoped (playlistId TEXT NOT NULL, $columns, PRIMARY KEY(playlistId, $key))")
+                db.execSQL("INSERT INTO ${table}_scoped (playlistId, $fields) SELECT '', $fields FROM $table")
+                db.execSQL("DROP TABLE $table")
+                db.execSQL("ALTER TABLE ${table}_scoped RENAME TO $table")
             }
         }
 

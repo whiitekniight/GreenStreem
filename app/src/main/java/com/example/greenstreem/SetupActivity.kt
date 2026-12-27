@@ -1,5 +1,6 @@
 package com.example.greenstreem
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.LinearLayout
@@ -23,5 +24,9 @@ class SetupActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.btnXtream).setOnClickListener {
             startActivity(Intent(this, XtreamLoginActivity::class.java))
         }
+    }
+
+    companion object {
+        fun addPlaylistIntent(context: Context): Intent = Intent(context, SetupActivity::class.java)
     }
 }

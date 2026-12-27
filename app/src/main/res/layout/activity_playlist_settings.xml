@@ -17,6 +17,19 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <Button
+        android:id="@+id/btnEditPlaylist"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAllCaps="false"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/tvPlaylistSettingsTitle" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvPlaylistOptions"
         android:layout_width="400dp"
@@ -24,6 +37,6 @@
         android:layout_marginTop="24dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/tvPlaylistSettingsTitle" />
+        app:layout_constraintTop_toBottomOf="@id/btnEditPlaylist" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

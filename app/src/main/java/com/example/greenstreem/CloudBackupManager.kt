@@ -241,8 +241,8 @@ object CloudBackupManager {
             loadManagementCatalog(context).also { cachedManagementCatalog = it }
         } else current
         val db = AppDatabase.getDatabase(context)
-        val hidden = db.groupDao().getAllHidden().first().associateBy { it.groupId }
-        val order = db.groupOrderDao().getAllOrder().first().associateBy { it.groupId }
+        val hidden = db.groupDao().getAllHidden("").first().associateBy { it.groupId }
+        val order = db.groupOrderDao().getAllOrder("").first().associateBy { it.groupId }
         val categoryNames = catalog.categories.associate { it.id to it.name }
         val categories = catalog.categories.sortedBy { order[it.id]?.position ?: Int.MAX_VALUE }
         val favorites = db.favoriteDao().getAll().first()
@@ -259,7 +259,7 @@ object CloudBackupManager {
             }
         })
         state.put("hiddenChannels", JSONArray().apply {
-            db.hiddenChannelDao().getAllHidden().first().forEach { put(JSONObject().put("streamId",it.channelId).put("name",it.name)) }
+            db.hiddenChannelDao().getAllHidden("").first().forEach { put(JSONObject().put("streamId",it.channelId).put("name",it.name)) }
         })
         state.put("categories", JSONArray().apply {
             categories.forEachIndexed { position, category ->
@@ -291,17 +291,25 @@ object CloudBackupManager {
 
     private suspend fun loadManagementCatalog(context: Context): ManagementCatalog = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-        if (prefs.getString("playlist_type", "xtream") == "m3u") {
-            val url = prefs.getString("m3u_url", "").orEmpty()
+        val owner = PlaylistProfilesManager.legacySettingsProfile(context)
+        if (owner == null && PlaylistProfilesManager.getActiveProfile(context) != null) {
+            return@withContext ManagementCatalog(emptyList(), emptyList(), System.currentTimeMillis())
+        }
+        val isM3u = owner?.let { it.username.isBlank() && it.password.isBlank() }
+            ?: (prefs.getString("playlist_type", "xtream") == "m3u")
+        if (isM3u) {
+            val url = owner?.serverUrl ?: prefs.getString("m3u_url", "").orEmpty()
             val parsed = if (url.isBlank()) emptyList() else URL(url).openStream().use { M3uParser.parse(it) }
             val categories = parsed.map { it.group.ifBlank { "Default" } }.distinct().mapIndexed { index, name -> XtreamCategory(name, name, index) }
             val channels = parsed.map { channel -> ManagedChannel(channel.id.toInt(), channel.name, channel.logoUrl, channel.epgId, channel.group.ifBlank { "Default" }) }
             ManagementCatalog(categories, channels, System.currentTimeMillis())
         } else {
-            XtreamManager.initFromPrefs(context)
-            val service = XtreamManager.getService() ?: error("Playlist is not ready")
-            val categories = service.getLiveCategories(XtreamManager.username, XtreamManager.password).execute().body().orEmpty()
-            val channels = service.getLiveStreams(XtreamManager.username, XtreamManager.password, null).execute().body().orEmpty().map { stream ->
+            val url = owner?.serverUrl ?: prefs.getString("server_url", "").orEmpty()
+            val user = owner?.username ?: prefs.getString("username", "").orEmpty()
+            val password = owner?.password ?: prefs.getString("password", "").orEmpty()
+            val service = XtreamManager.loginService(url) ?: error("Playlist is not ready")
+            val categories = service.getLiveCategories(user, password).execute().body().orEmpty()
+            val channels = service.getLiveStreams(user, password, null).execute().body().orEmpty().map { stream ->
                 ManagedChannel(stream.streamId, stream.name, stream.streamIcon, stream.epgId, stream.categoryId)
             }
             ManagementCatalog(categories, channels, System.currentTimeMillis())
@@ -341,9 +349,9 @@ object CloudBackupManager {
             if (item.optBoolean("hidden", false)) hiddenGroups.add(HiddenGroup(id, item.optString("name", id)))
             groupOrder.add(GroupOrder(id, item.optInt("position", index)))
         }
-        db.groupDao().clearAll()
+        db.groupDao().clearAll("")
         if (hiddenGroups.isNotEmpty()) db.groupDao().hideGroups(hiddenGroups)
-        db.groupOrderDao().clearAllOrder()
+        db.groupOrderDao().clearAllOrder("")
         if (groupOrder.isNotEmpty()) db.groupOrderDao().saveOrder(groupOrder)
 
         }
@@ -371,7 +379,7 @@ object CloudBackupManager {
                 val row = rows.getJSONObject(i)
                 HiddenChannel(row.getLong("streamId"), row.getString("name"))
             }
-            db.hiddenChannelDao().clearAll()
+            db.hiddenChannelDao().clearAll("")
             if (hidden.isNotEmpty()) db.hiddenChannelDao().hideChannels(hidden)
         }
         }

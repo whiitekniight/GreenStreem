@@ -966,6 +966,13 @@ class MainActivity : FragmentActivity() {
 
     private fun applyAppearanceTheme() {
         if (!::navRail.isInitialized) return
+        if (AppearanceTheme.fade(this) != null) {
+            navRail.background = AppearanceTheme.panel(this, .4f)
+            rvCategories.background = AppearanceTheme.panel(this, .23f)
+        } else {
+            navRail.setBackgroundResource(R.color.tivimate_background)
+            rvCategories.setBackgroundResource(R.color.tivimate_surface)
+        }
         listOf(
             R.id.navSearch,
             R.id.navTv,
@@ -1515,7 +1522,7 @@ class MainActivity : FragmentActivity() {
                     Toast.makeText(this@MainActivity, "Removed from Favorites", Toast.LENGTH_SHORT).show()
                 }
                 "Hide Channel" -> {
-                    db.hiddenChannelDao().hideChannel(HiddenChannel(channel.id, channel.name))
+                    db.hiddenChannelDao().hideChannel(HiddenChannel(channel.id, channel.name, groupSettingsId()))
                     Toast.makeText(this@MainActivity, "Channel Hidden", Toast.LENGTH_SHORT).show()
                     val currentCat = categoryAdapter.getItemAt(lastCategoryPosition)
                     if (currentCat != null) fetchContentForCategory(currentCat)
@@ -1701,7 +1708,7 @@ class MainActivity : FragmentActivity() {
 
     private fun showUnhideChannelsDialog() {
         lifecycleScope.launch {
-            val hidden = db.hiddenChannelDao().getAllHidden().first()
+            val hidden = db.hiddenChannelDao().getAllHidden(groupSettingsId()).first()
             if (hidden.isEmpty()) {
                 Toast.makeText(this@MainActivity, "No hidden channels", Toast.LENGTH_SHORT).show()
                 return@launch
@@ -1759,7 +1766,7 @@ class MainActivity : FragmentActivity() {
             )
         }
         val sortedChannels = applyLiveChannelSort(allChannels, categoryId)
-        val hiddenIds = db.hiddenChannelDao().getAllHidden().first().map { it.channelId }.toSet()
+        val hiddenIds = db.hiddenChannelDao().getAllHidden(groupSettingsId()).first().map { it.channelId }.toSet()
         visibilityEditChannels = sortedChannels
         visibilityHiddenIds.clear()
         visibilityHiddenIds.addAll(sortedChannels.map { it.id }.filter { it in hiddenIds })
@@ -1782,12 +1789,12 @@ class MainActivity : FragmentActivity() {
     private fun applyAndExitChannelVisibilityEditMode() {
         if (!isChannelVisibilityEditMode) return
         lifecycleScope.launch {
-            val hiddenNow = db.hiddenChannelDao().getAllHidden().first().associateBy { it.channelId }
+            val hiddenNow = db.hiddenChannelDao().getAllHidden(groupSettingsId()).first().associateBy { it.channelId }
             visibilityEditChannels.forEach { channel ->
                 val shouldBeHidden = channel.id in visibilityHiddenIds
                 val currentlyHidden = hiddenNow[channel.id] != null
                 if (shouldBeHidden && !currentlyHidden) {
-                    db.hiddenChannelDao().hideChannel(HiddenChannel(channel.id, channel.name))
+                    db.hiddenChannelDao().hideChannel(HiddenChannel(channel.id, channel.name, groupSettingsId()))
                 } else if (!shouldBeHidden && currentlyHidden) {
                     db.hiddenChannelDao().unhideChannel(hiddenNow[channel.id]!!)
                 }
@@ -3068,6 +3075,7 @@ class MainActivity : FragmentActivity() {
         didInitialCategoryLoad = true
         val generation = ++categoryFetchGeneration
         val requestedMode = currentMode
+        val playlistId = groupSettingsId()
         if (!isPlaylistEnabled()) {
             categoryAdapter.submitList(emptyList())
             return
@@ -3080,10 +3088,10 @@ class MainActivity : FragmentActivity() {
                 if (requestedMode == ContentMode.LIVE_TV && ProEntitlement.isProUnlocked(this@MainActivity)) {
                     NewGroupVisibility.recordGroups(this@MainActivity, channels
                         .map { m3uDisplayGroup(it) }.distinct()
-                        .mapIndexed { index, group -> XtreamCategory(group, group, index) })
+                        .mapIndexed { index, group -> XtreamCategory(group, group, index) }, playlistId)
                 }
                 val hiddenIds = if (requestedMode == ContentMode.LIVE_TV && ProEntitlement.isProUnlocked(this@MainActivity)) {
-                    db.groupDao().getAllHidden().first().map { it.groupId }.toSet()
+                    db.groupDao().getAllHidden(playlistId).first().map { it.groupId }.toSet()
                 } else {
                     emptySet()
                 }
@@ -3102,7 +3110,7 @@ class MainActivity : FragmentActivity() {
                     categories.add(0, XtreamCategory(ALL_SERIES_ID, "All series", 0))
                     categories.add(0, XtreamCategory(MY_LIST_SERIES_ID, "My List", 0))
                 }
-                val rows = buildPlaylistCategoryRows(if(requestedMode == ContentMode.LIVE_TV) RemoteGroups.categories(this@MainActivity,categories) else categories)
+                val rows = buildPlaylistCategoryRows(if (requestedMode == ContentMode.LIVE_TV && playlistId.isEmpty()) RemoteGroups.categories(this@MainActivity, categories) else categories)
                 categoryAdapter.submitList(rows)
                 val restoreCategoryId = if (requestedMode == ContentMode.LIVE_TV) {
                     resolveLiveCategoryId(currentChannel)
@@ -3161,15 +3169,15 @@ class MainActivity : FragmentActivity() {
                         if (requestedMode != currentMode) return@launch
                         val proUnlocked = ProEntitlement.isProUnlocked(this@MainActivity)
                         if (requestedMode == ContentMode.LIVE_TV && proUnlocked) {
-                            NewGroupVisibility.recordGroups(this@MainActivity, rawCategories)
+                            NewGroupVisibility.recordGroups(this@MainActivity, rawCategories, playlistId)
                         }
                         val hiddenIds = if (requestedMode == ContentMode.LIVE_TV && proUnlocked) {
-                            db.groupDao().getAllHidden().first().map { it.groupId }.toSet()
+                            db.groupDao().getAllHidden(playlistId).first().map { it.groupId }.toSet()
                         } else {
                             emptySet()
                         }
                         val savedOrder = if (proUnlocked) {
-                            db.groupOrderDao().getAllOrder().first().associateBy({ it.groupId }, { it.position })
+                            db.groupOrderDao().getAllOrder(playlistId).first().associateBy({ it.groupId }, { it.position })
                         } else {
                             emptyMap()
                         }
@@ -3192,7 +3200,7 @@ class MainActivity : FragmentActivity() {
                             filtered.add(0, XtreamCategory(MY_LIST_SERIES_ID, "My List", 0))
                         }
 
-                        val rows = buildPlaylistCategoryRows(if(requestedMode == ContentMode.LIVE_TV) RemoteGroups.categories(this@MainActivity,filtered) else filtered)
+                        val rows = buildPlaylistCategoryRows(if (requestedMode == ContentMode.LIVE_TV && playlistId.isEmpty()) RemoteGroups.categories(this@MainActivity, filtered) else filtered)
                         categoryAdapter.submitList(rows)
                         logLibraryCategorySnapshot(rawCategories, rows, requestedMode)
                         ensureLibraryCategoryBackfill(rawCategories, generation, requestedMode)
@@ -3367,11 +3375,12 @@ class MainActivity : FragmentActivity() {
 
     private fun rebuildLibraryCategoryRows(rawCategories: List<XtreamCategory>, generation: Int, mode: ContentMode) {
         if (generation != categoryFetchGeneration || mode != currentMode || mode == ContentMode.LIVE_TV) return
+        val playlistId = groupSettingsId()
         lifecycleScope.launch {
             if (generation != categoryFetchGeneration || mode != currentMode) return@launch
             val proUnlocked = ProEntitlement.isProUnlocked(this@MainActivity)
             val savedOrder = if (proUnlocked) {
-                db.groupOrderDao().getAllOrder().first().associateBy({ it.groupId }, { it.position })
+                db.groupOrderDao().getAllOrder(playlistId).first().associateBy({ it.groupId }, { it.position })
             } else {
                 emptyMap()
             }
@@ -3853,7 +3862,7 @@ class MainActivity : FragmentActivity() {
     ) {
         lifecycleScope.launch {
             if (generation != contentFetchGeneration) return@launch
-            val hiddenChannels = db.hiddenChannelDao().getAllHidden().first().map { it.channelId }.toSet()
+            val hiddenChannels = db.hiddenChannelDao().getAllHidden(groupSettingsId()).first().map { it.channelId }.toSet()
             if (generation != contentFetchGeneration) return@launch
             val channels = streams.filter { it.streamId.toLong() !in hiddenChannels }.map { stream ->
                 Channel(
@@ -4123,14 +4132,15 @@ class MainActivity : FragmentActivity() {
 
     private suspend fun applyLiveChannelSort(channels: List<Channel>, categoryId: String): List<Channel> {
         if (!ProEntitlement.isProUnlocked(this)) return channels
+        val playlistId = groupSettingsId()
         val sortMode = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-            .getString("sort_mode", "Default")
+            .getString(PlaylistProfilesManager.scopedKey("sort_mode", playlistId), "Default")
             ?: "Default"
         return when (sortMode) {
             "Alphabetical" -> channels.sortedBy { it.name.lowercase(Locale.getDefault()) }
             "Numerical" -> channels.sortedWith(compareBy<Channel> { it.number }.thenBy { it.name.lowercase(Locale.getDefault()) })
             "Manual" -> {
-                val orderMap = db.channelOrderDao().getOrderForGroup(categoryId).first()
+                val orderMap = db.channelOrderDao().getOrderForGroup(categoryId, playlistId).first()
                     .associateBy({ it.channelId }, { it.position })
                 channels.sortedWith(compareBy<Channel> { orderMap[it.id] ?: Int.MAX_VALUE })
             }
@@ -4430,7 +4440,7 @@ class MainActivity : FragmentActivity() {
                 rvContent.setHasFixedSize(true)
                 rvContent.itemAnimator = null
             }
-            val hiddenChannels = db.hiddenChannelDao().getAllHidden().first().map { it.channelId }.toSet()
+            val hiddenChannels = db.hiddenChannelDao().getAllHidden(groupSettingsId()).first().map { it.channelId }.toSet()
             if (generation != contentFetchGeneration) return@launch
             val sortedChannels = applyLiveChannelSort(
                 channels.filter { it.id !in hiddenChannels },
@@ -7473,8 +7483,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun hideCategory(category: XtreamCategory) {
+        val playlistId = groupSettingsId()
         lifecycleScope.launch {
-            db.groupDao().hideGroup(HiddenGroup(category.id, category.name))
+            db.groupDao().hideGroup(HiddenGroup(category.id, category.name, playlistId))
             Toast.makeText(this@MainActivity, "Hidden: ${category.name}", Toast.LENGTH_SHORT).show()
             currentLiveChannels = emptyList()
             epgAdapter.setData(emptyList())
@@ -7483,12 +7494,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun keepOnlyCategory(category: XtreamCategory) {
+        val playlistId = groupSettingsId()
         lifecycleScope.launch {
             val rowsToHide = currentCategoryRows()
                 .filterNot { it.id == category.id }
                 .filterNot { it.id.isVirtualCategoryId() }
                 .filterNot { isPlaylistHeader(it) }
-                .map { HiddenGroup(it.id, it.name) }
+                .map { HiddenGroup(it.id, it.name, playlistId) }
             if (rowsToHide.isNotEmpty()) {
                 db.groupDao().hideGroups(rowsToHide)
             }
@@ -7502,11 +7514,13 @@ class MainActivity : FragmentActivity() {
     private fun showAllCategories() {
         if (!ensureGroupManagementUnlocked()) return
         lifecycleScope.launch {
-            db.groupDao().clearAll()
+            db.groupDao().clearAll(groupSettingsId())
             Toast.makeText(this@MainActivity, "All categories shown", Toast.LENGTH_SHORT).show()
             fetchCategories(autoSelectFirst = true, shouldScrollToActive = true)
         }
     }
+
+    private fun groupSettingsId(): String = PlaylistProfilesManager.groupSettingsId(this)
 
     private fun currentCategoryRows(): List<XtreamCategory> {
         return (0 until categoryAdapter.itemCount).mapNotNull { categoryAdapter.getItemAt(it) }
@@ -7876,7 +7890,13 @@ class MainActivity : FragmentActivity() {
             epgAdapter.suppressPlayingIndicatorUpdatesUntilMs = suppressPlayingIndicatorUpdatesUntilMs
         }
 
-        if (openInGuide && currentState != UiState.FULL_SCREEN && currentChannel?.id == normalizedChannel.id) {
+        // Stream IDs can repeat across providers. Only expand an existing, usable
+        // preview if its source belongs to this playlist. An idle player needs a retry.
+        val liveUrls = buildLivePlaybackUrls(normalizedChannel)
+        val previewReady = player?.playbackState == Player.STATE_READY ||
+            player?.playbackState == Player.STATE_BUFFERING || tvCasting.isCasting
+        if (openInGuide && currentState != UiState.FULL_SCREEN && currentChannel?.id == normalizedChannel.id &&
+            previewReady && currentLivePlaybackUrl?.let { it in liveUrls } == true) {
             rememberLivePlaybackLaunchCategory(normalizedChannel.id, resolvedCategoryId)
             guideFullscreenReturnChannelId = normalizedChannel.id
             updateUiState(UiState.FULL_SCREEN)
@@ -7895,7 +7915,6 @@ class MainActivity : FragmentActivity() {
             wasFullScreen -> UiState.FULL_SCREEN
             else -> null
         }
-        val liveUrls = buildLivePlaybackUrls(normalizedChannel)
         val liveUrl = liveUrls.firstOrNull().orEmpty()
         playLiveMedia(
             liveUrls,

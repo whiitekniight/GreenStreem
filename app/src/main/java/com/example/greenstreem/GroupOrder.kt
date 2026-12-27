@@ -1,10 +1,10 @@
 package com.example.greenstreem
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
-@Entity(tableName = "group_order")
+@Entity(tableName = "group_order", primaryKeys = ["playlistId", "groupId"])
 data class GroupOrder(
-    @PrimaryKey val groupId: String,
-    val position: Int
+    val groupId: String,
+    val position: Int,
+    val playlistId: String = ""
 )

@@ -27,17 +27,21 @@ class PlaylistManagerActivity : AppCompatActivity() {
     private fun render() {
         val profiles = PlaylistProfilesManager.loadProfiles(this)
 
-        val labels = mutableListOf("Add playlist")
+        val activeId = PlaylistProfilesManager.getActiveProfile(this)?.id
+        val labels = mutableListOf<String>()
+        if (!BuildConfig.BRANDED_SERVER_LOCKED) labels.add("Add playlist")
+        val profileStart = labels.size
         labels += profiles.map { profile ->
             val enabled = if (profile.enabled) "" else " [Disabled]"
-            "${profile.name}$enabled"
+            val active = if (profile.id == activeId) " (Active)" else ""
+            "${profile.name}$active$enabled"
         }
 
         rvOptions.adapter = SimpleSettingsAdapter(labels, showSettingsState = false) { index ->
-            if (index == 0) {
-                startActivity(Intent(this, SetupActivity::class.java))
+            if (index < profileStart) {
+                startActivity(SetupActivity.addPlaylistIntent(this))
             } else {
-                showProfileActions(profiles[index - 1])
+                showProfileActions(profiles[index - profileStart])
             }
         }
     }

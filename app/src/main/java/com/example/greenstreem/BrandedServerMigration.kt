@@ -9,7 +9,9 @@ internal object BrandedServerMigration {
         val prefs = context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
         val editor = prefs.edit()
         var changed = false
-        for (key in listOf("server_url", "m3u_url", "last_playback_url")) {
+        val activeUsesCustomServer = PlaylistProfilesManager.getActiveProfile(context)?.usesCustomServer == true
+        val legacyKeys = if (activeUsesCustomServer) emptyList() else listOf("server_url", "m3u_url", "last_playback_url")
+        for (key in legacyKeys) {
             val old = prefs.getString(key, null) ?: continue
             val next = migrate(old)
             if (next != old) { editor.putString(key, next); changed = true }
@@ -17,7 +19,7 @@ internal object BrandedServerMigration {
         if (changed) editor.apply()
         val profiles = PlaylistProfilesManager.loadProfiles(context)
         var profilesChanged = false
-        for (profile in profiles) {
+        for (profile in profiles.filterNot { it.usesCustomServer }) {
             val next = migrate(profile.serverUrl)
             if (next != profile.serverUrl) { profile.serverUrl = next; profilesChanged = true }
         }

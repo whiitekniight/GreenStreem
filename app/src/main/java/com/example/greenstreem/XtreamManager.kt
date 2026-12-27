@@ -13,37 +13,41 @@ object XtreamManager {
     var username: String = ""
     var password: String = ""
 
-    fun init(url: String) {
-        service = null
-        baseUrl = ""
-        if (url.isBlank()) return
-        
-        val logging = HttpLoggingInterceptor().apply {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+    private val playbackClient = client.newBuilder()
+        .addInterceptor(HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC
-        }
-        
-        val client = OkHttpClient.Builder()
-            .addInterceptor(logging)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        })
+        .build()
 
-        try {
-            val formattedUrl = if (url.startsWith("http")) url else "http://$url"
-            val finalUrl = if (formattedUrl.endsWith("/")) formattedUrl else "$formattedUrl/"
-            
-            val retrofit = Retrofit.Builder()
-                .baseUrl(finalUrl)
+    fun init(url: String) {
+        val address = baseAddress(url)
+        service = createService(address, playbackClient)
+        baseUrl = if (service == null) "" else address.trimEnd('/')
+    }
+
+    fun loginService(url: String): XtreamService? = createService(baseAddress(url), client)
+
+    private fun baseAddress(url: String): String {
+        if (url.isBlank()) return ""
+        val address = if ("://" in url) url else "http://$url"
+        return address.trimEnd('/') + "/"
+    }
+
+    private fun createService(address: String, httpClient: OkHttpClient): XtreamService? {
+        if (address.isEmpty()) return null
+        return try {
+            Retrofit.Builder()
+                .baseUrl(address)
                 .addConverterFactory(GsonConverterFactory.create())
-                .client(client)
+                .client(httpClient)
                 .build()
-
-            service = retrofit.create(XtreamService::class.java)
-            baseUrl = finalUrl.trimEnd('/')
-        } catch (e: Exception) {
-            service = null
-            baseUrl = ""
-            e.printStackTrace()
+                .create(XtreamService::class.java)
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 
