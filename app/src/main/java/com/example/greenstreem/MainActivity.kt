@@ -799,7 +799,14 @@ class MainActivity : FragmentActivity() {
         if(!tvCasting.isCasting && LivePauseService.pausedAtSeconds==null) player?.play()
     }
 
+    private var returnToSeriesPoster: Int? = null
+    private var returnToSettingsNav = false
+    private var seriesListBeforePause: Set<Int>? = null
+
     override fun onPause() {
+        seriesListBeforePause = if (currentMode == ContentMode.SERIES &&
+            categoryAdapter.getItemAt(lastCategoryPosition)?.id == MY_LIST_SERIES_ID
+        ) getMyListSeriesIds() else null
         recordingMarkerHandler.removeCallbacks(recordingMarkerTick)
         remoteBackHandler.removeCallbacks(remoteBackExit)
         remoteBackHeld = false
@@ -831,6 +838,19 @@ class MainActivity : FragmentActivity() {
         applyAppearanceTheme()
         val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
 
+        val previousList = seriesListBeforePause
+        seriesListBeforePause = null
+        val poster = returnToSeriesPoster
+        returnToSeriesPoster = null
+        if (previousList != null && previousList != getMyListSeriesIds()) {
+            refreshMyListIfActive()
+        } else if (poster != null && currentMode == ContentMode.SERIES && currentState == UiState.EPG_GRID) {
+            scrollPosterRowTo(poster)
+        }
+        if (returnToSettingsNav) {
+            returnToSettingsNav = false
+            navRail.post { if (navRail.isShown) findViewById<View>(R.id.navSettings)?.requestFocus() }
+        }
         val groupsChanged = prefs.getBoolean(KEY_GROUPS_CHANGED, false)
         if(usingLivePause && !prefs.getBoolean("live_pause_30_minutes",true)) {
             currentLivePlaybackUrl?.let { prepareLiveWithPause(it,currentChannel?.name.orEmpty()) }
@@ -2321,8 +2341,11 @@ class MainActivity : FragmentActivity() {
         hideNextEpisodePrompt()
         stopVodResumeTicker()
         player?.stop()
+        val returnKey = currentVodResumeKey ?: seriesEpisodeResumeKeys.getOrNull(seriesEpisodeIndex)
         currentVodResumeKey = null
+        if (currentMode == ContentMode.SERIES && isTvUiMode()) returnToSeriesPoster = lastGridPosition
         launchInternalActivity(Intent(this, SeriesDetailsActivity::class.java).apply {
+            putExtra("return_episode_key", returnKey)
             putExtra("series_id", returnId)
             putExtra("series_name", seriesReturnName.orEmpty())
             putExtra("series_cover", seriesReturnCover)
@@ -2563,7 +2586,10 @@ class MainActivity : FragmentActivity() {
             findViewById<View>(R.id.navRecordings).nextFocusDownId = R.id.navRealDebrid
             findViewById<View>(R.id.navSettings).nextFocusUpId = R.id.navRealDebrid
         }
-        findViewById<View>(R.id.navSettings)?.setOnClickListener { launchInternalActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<View>(R.id.navSettings)?.setOnClickListener {
+            returnToSettingsNav = isTvUiMode()
+            launchInternalActivity(Intent(this, SettingsActivity::class.java))
+        }
         findViewById<View>(R.id.navExit)?.setOnClickListener { finishAffinity() }
     }
 
@@ -4757,6 +4783,15 @@ class MainActivity : FragmentActivity() {
         val key = posterItemKey(item)
         val wasSelected = selectedPosterKey == key
         lastGridPosition = position
+        if (item is XtreamSeries) {
+            if (isTvUiMode()) returnToSeriesPoster = position
+            launchInternalActivity(Intent(this, SeriesDetailsActivity::class.java).apply {
+                putExtra("series_id", item.seriesId)
+                putExtra("series_name", item.name)
+                putExtra("series_cover", item.cover)
+            })
+            return
+        }
         updateVodInfo(item)
         selectedPosterKey = key
         if (!isTouchscreenPhone()) scrollPosterRowTo(position, requestFocus = false)
@@ -5350,15 +5385,7 @@ class MainActivity : FragmentActivity() {
                 refreshMyListIfActive()
             }
             is XtreamSeries -> {
-                val ids = getMyListSeriesIds().toMutableSet()
-                val added = if (ids.contains(item.seriesId)) {
-                    ids.remove(item.seriesId)
-                    false
-                } else {
-                    ids.add(item.seriesId)
-                    true
-                }
-                saveMyListSeriesIds(ids)
+                val added = SeriesMyList.toggle(this, item.seriesId)
                 Toast.makeText(this, if (added) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show()
                 refreshMyListIfActive()
             }
@@ -5397,20 +5424,7 @@ class MainActivity : FragmentActivity() {
             .apply()
     }
 
-    private fun getMyListSeriesIds(): Set<Int> {
-        val raw = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-            .getString(KEY_MY_LIST_SERIES, "")
-            .orEmpty()
-        if (raw.isBlank()) return emptySet()
-        return raw.split(",").mapNotNull { it.toIntOrNull() }.toSet()
-    }
-
-    private fun saveMyListSeriesIds(ids: Set<Int>) {
-        getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_MY_LIST_SERIES, ids.sorted().joinToString(","))
-            .apply()
-    }
+    private fun getMyListSeriesIds() = SeriesMyList.ids(this)
 
     private fun updateVodInfo(item: Any) {
         if (isTouchscreenPhone()) libraryInfoPanel.scrollTo(0, 0)
@@ -8738,7 +8752,6 @@ class MainActivity : FragmentActivity() {
         private const val SECONDARY_EPG_MODE_PROVIDER_ONLY = 3
         private const val EPG_PROVIDER_SECONDARY_PREFIX = "secondary:"
         private const val KEY_MY_LIST_MOVIES = "my_list_movie_ids"
-        private const val KEY_MY_LIST_SERIES = "my_list_series_ids"
         private const val ALL_MOVIES_ID = "all_movies"
         private const val ALL_SERIES_ID = "all_series"
         private const val MY_LIST_MOVIES_ID = "my_list_movies"

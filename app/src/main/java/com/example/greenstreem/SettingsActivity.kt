@@ -21,6 +21,7 @@ import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.view.doOnNextLayout
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 
@@ -86,6 +87,7 @@ class SettingsActivity : AppCompatActivity() {
 
         val rvOptions = findViewById<RecyclerView>(R.id.rvSettingsOptions)
         rvOptions.layoutManager = LinearLayoutManager(this)
+        rvOptions.itemAnimator = null
         
         rvOptions.adapter = SettingsAdapter(
             settingsList,
@@ -94,9 +96,9 @@ class SettingsActivity : AppCompatActivity() {
                     val adapter = rvOptions.adapter ?: return@post
                     if (position !in 0 until adapter.itemCount) return@post
                     val layout = rvOptions.layoutManager as? LinearLayoutManager ?: return@post
-                    val itemHeight = rvOptions.findViewHolderForAdapterPosition(position)?.itemView?.height
-                        ?: rvOptions.getChildAt(0)?.height
-                        ?: 84
+                    val row = rvOptions.findViewHolderForAdapterPosition(position)?.itemView ?: return@post
+                    if (!row.hasFocus()) return@post
+                    val itemHeight = row.height
                     val offset = ((rvOptions.height - itemHeight) / 2).coerceAtLeast(0)
                     layout.scrollToPositionWithOffset(position, offset)
                 }
@@ -219,7 +221,18 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvSettingsListHeader)?.setTextColor(accent)
         findViewById<TextView>(R.id.tvSettingsDetailHeader)?.setTextColor(accent)
         findViewById<View>(R.id.settingsPaneDivider)?.setBackgroundColor(accent)
-        findViewById<RecyclerView>(R.id.rvSettingsOptions)?.adapter?.notifyDataSetChanged()
+        val list = findViewById<RecyclerView>(R.id.rvSettingsOptions) ?: return
+        val menu = list.adapter as? SettingsAdapter ?: return
+        val target = menu.selectedPosition
+        if (!list.isInTouchMode) {
+            list.doOnNextLayout {
+                if (!list.isInTouchMode) list.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+            }
+        }
+        for (i in 0 until list.childCount) {
+            list.getChildAt(i).background = AppearanceTheme.settingsCardBackground(this)
+        }
+        list.requestLayout()
     }
 
     private fun openAdvanced(section: String) {
@@ -246,7 +259,8 @@ class SettingsActivity : AppCompatActivity() {
         private val onClick: (SettingItem) -> Unit
     ) : RecyclerView.Adapter<SettingsAdapter.ViewHolder>() {
 
-        private var selectedPosition = 0
+        var selectedPosition = 0
+            private set
 
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvTitle: TextView = view.findViewById(R.id.tvSettingTitle)
@@ -275,7 +289,7 @@ class SettingsActivity : AppCompatActivity() {
             holder.itemView.animate().cancel()
             holder.itemView.scaleX = 1f
             holder.itemView.scaleY = 1f
-            applySelectionStyle(holder, position == selectedPosition || holder.itemView.hasFocus())
+            applySelectionStyle(holder, holder.itemView.hasFocus())
             
             holder.itemView.setOnClickListener { onClick(item) }
             
@@ -283,16 +297,13 @@ class SettingsActivity : AppCompatActivity() {
                 if (hasFocus) {
                     val currentPosition = holder.bindingAdapterPosition
                     if (currentPosition != RecyclerView.NO_POSITION && selectedPosition != currentPosition) {
-                        val oldPosition = selectedPosition
                         selectedPosition = currentPosition
-                        if (oldPosition in items.indices) notifyItemChanged(oldPosition)
                     }
                     applySelectionStyle(holder, selected = true)
                     updateDetailView(item)
                     if (currentPosition != RecyclerView.NO_POSITION) onFocused(currentPosition)
                 } else {
-                    val currentPosition = holder.bindingAdapterPosition
-                    applySelectionStyle(holder, currentPosition == selectedPosition)
+                    applySelectionStyle(holder, false)
                 }
             }
         }

@@ -8,6 +8,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.view.doOnNextLayout
+import androidx.recyclerview.widget.LinearLayoutManager
 
 class SimpleSettingsAdapter(
     private val items: List<String>,
@@ -22,6 +24,25 @@ class SimpleSettingsAdapter(
         val text: TextView = view.findViewById(android.R.id.text1)
         val toggle: SwitchCompat? = view.findViewById(android.R.id.toggle)
         val progress: ProgressBar? = view.findViewById(android.R.id.progress)
+    }
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        if (items.isEmpty() || recyclerView.isInTouchMode) return
+        val target = (recyclerView.getTag(R.id.settings_focus_index) as? Int ?: 0)
+            .coerceIn(items.indices)
+        recyclerView.doOnNextLayout {
+            if (recyclerView.adapter !== this || recyclerView.isInTouchMode) return@doOnNextLayout
+            val row = recyclerView.findViewHolderForAdapterPosition(target)?.itemView
+            if (row != null) row.requestFocus()
+            else {
+                (recyclerView.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(target, 0)
+                recyclerView.doOnNextLayout {
+                    if (recyclerView.adapter === this && !recyclerView.isInTouchMode)
+                        recyclerView.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+                }
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -74,6 +95,9 @@ class SimpleSettingsAdapter(
         holder.toggle?.let { AppearanceTheme.tintSwitch(it) }
         holder.itemView.setPadding(32, 24, 32, 24)
         holder.itemView.setOnFocusChangeListener { view, hasFocus ->
+            if (hasFocus && holder.bindingAdapterPosition != RecyclerView.NO_POSITION) {
+                (view.parent as? RecyclerView)?.setTag(R.id.settings_focus_index, holder.bindingAdapterPosition)
+            }
             holder.text.setTextColor(AppearanceTheme.settingsCardTextColor(view.context, hasFocus))
         }
         

@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -75,6 +76,33 @@ class SeriesDetailsActivity : AppCompatActivity() {
         val cover = intent.getStringExtra("series_cover")
         seriesName = name.orEmpty()
         seriesCover = cover
+
+        val listButton = findViewById<TextView>(R.id.seriesMyList)
+        if (resources.configuration.screenWidthDp < 600) {
+            val heading = listButton.parent as android.widget.LinearLayout
+            heading.orientation = android.widget.LinearLayout.VERTICAL
+            tvName.layoutParams = android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            tvName.textSize = 19f
+            tvName.maxLines = 2
+            tvName.ellipsize = android.text.TextUtils.TruncateAt.END
+            listButton.layoutParams = (listButton.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
+                marginStart = 0
+                topMargin = (6 * resources.displayMetrics.density).toInt()
+            }
+            listButton.textSize = 13f
+        }
+        listButton.isFocusable = false
+        listButton.background = AppearanceTheme.buttonBackground(this)
+        fun setListLabel(saved: Boolean) {
+            listButton.text = if (saved) "Remove from My List" else "+ Add to My List"
+        }
+        setListLabel(seriesId in SeriesMyList.ids(this))
+        listButton.setOnClickListener {
+            val added = SeriesMyList.toggle(this, seriesId)
+            setListLabel(added)
+            Toast.makeText(this, if (added) "Added to My List" else "Removed from My List", Toast.LENGTH_SHORT).show()
+        }
 
         tvName.text = name
         Glide.with(this).load(cover).into(ivCover)
@@ -148,6 +176,10 @@ class SeriesDetailsActivity : AppCompatActivity() {
         episodes: Map<String, List<XtreamEpisode>>
     ): Boolean {
         val seasonRows = buildSeasonRows(seasons, episodes)
+        // Replacing the cached season adapter drops focus to the header.
+        // Capture the actual season before removing any views.
+        val seasonFocus = rvSeasons.focusedChild?.let { rvSeasons.getChildAdapterPosition(it) } ?: -1
+        val initial = currentSeason == null
         rvSeasons.adapter = SeasonAdapter(seasonRows) { season ->
             displayEpisodes(season)
         }
@@ -155,7 +187,46 @@ class SeriesDetailsActivity : AppCompatActivity() {
             rvEpisodes.adapter = EpisodeAdapter(emptyList(), emptySet()) { _, _ -> }
             return false
         }
-        displayEpisodes(seasonRows.first())
+        val returnKey = intent.getStringExtra("return_episode_key")
+        val returning = returnKey?.let { key ->
+            seasonRows.firstOrNull { season -> key.startsWith("series_${seriesId}_s${season.key}_ep") }
+        }
+        val selected = returning ?: seasonRows.firstOrNull { it.key == currentSeason?.key } ?: seasonRows.first()
+        val focusedIndex = rvEpisodes.focusedChild?.let { rvEpisodes.getChildAdapterPosition(it) } ?: -1
+        val selectedEpisodes = episodesForSeason(selected)
+        val resumeIndex = if (returning == null) -1 else
+            selectedEpisodes.indexOfFirst { resumeKeyFor(selected.key, it) == returnKey }
+        val episodeIndex = when {
+            resumeIndex >= 0 -> resumeIndex
+            focusedIndex in selectedEpisodes.indices -> focusedIndex
+            initial && selectedEpisodes.isNotEmpty() -> 0
+            else -> -1
+        }
+        if (resumeIndex >= 0) {
+            intent.removeExtra("return_episode_key")
+            rvSeasons.scrollToPosition(seasonRows.indexOf(selected))
+        }
+        displayEpisodes(selected)
+        val listButton = findViewById<View>(R.id.seriesMyList)
+        if (episodeIndex >= 0) {
+            rvEpisodes.scrollToPosition(episodeIndex)
+            rvEpisodes.doOnNextLayout {
+                rvEpisodes.post {
+                    if (!rvEpisodes.isInTouchMode) rvEpisodes.findViewHolderForAdapterPosition(episodeIndex)?.itemView?.requestFocus()
+                    listButton.isFocusable = true
+                }
+            }
+        } else if (initial || seasonFocus >= 0) {
+            val target = seasonFocus.coerceIn(seasonRows.indices)
+            rvSeasons.scrollToPosition(target)
+            rvSeasons.doOnNextLayout {
+                rvSeasons.post {
+                    if (!rvSeasons.isInTouchMode && !rvEpisodes.hasFocus())
+                        rvSeasons.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+                    listButton.isFocusable = true
+                }
+            }
+        }
         return true
     }
 
@@ -163,6 +234,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
         tvStatus.text = message
         tvStatus.visibility = View.VISIBLE
         val retry = message.contains("retry", ignoreCase = true)
+        if (retry) findViewById<View>(R.id.seriesMyList).isFocusable = true
         tvStatus.isFocusable = retry
         tvStatus.isClickable = retry
         tvStatus.background = if (retry) AppearanceTheme.buttonBackground(this) else null
@@ -637,6 +709,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
                     0
                 )
                 background = AppearanceTheme.buttonBackground(context)
+                nextFocusUpId = R.id.seriesMyList
                 textSize = 17f
             }
             return VH(v)

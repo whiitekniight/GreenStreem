@@ -27,14 +27,36 @@
         app:layout_constraintStart_toEndOf="@id/ivSeriesCover"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:id="@+id/tvSeriesName"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="@color/tivimate_text_primary"
-            android:textSize="28sp"
-            android:textStyle="bold"
-            tools:text="Series Name" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvSeriesName"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:textColor="@color/tivimate_text_primary"
+                android:textSize="28sp"
+                android:textStyle="bold"
+                tools:text="Series Name" />
+
+            <TextView
+                android:id="@+id/seriesMyList"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:focusable="true"
+                android:clickable="true"
+                android:gravity="center"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
+                tools:text="+ Add to My List" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvSeriesPlot"
