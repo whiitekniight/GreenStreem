@@ -110,7 +110,7 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
     }
     private fun credentials() {
         page("Record to NAS  ·  1 of 3","Connect to the same network as your NAS. Enter its local address and NAS login. Leave the folder blank to browse.") {
-            val server=field("NAS address  ·  192.168.1.20 or nasie",host)
+            val server=field("NAS address  ·  192.168.1.100 or MyNAS",host)
             val name=field("NAS username",user)
             val password=field("NAS password",pass,true)
             val share=field("Optional folder  ·  video/Recordings",path)
