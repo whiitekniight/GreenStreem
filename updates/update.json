@@ -1,6 +1,6 @@
 {
-  "versionCode": 144,
-  "versionName": "1.10.8",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/14bc1828636c93039649162afa2dc9800c7c1b70/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Settings now shows VPN connection status and shortcuts for Proton VPN Free, AirVPN (Eddie) and more. Advanced users can set up WireGuard. Pick a new gradient or solid color under Appearance."
+  "versionCode": 145,
+  "versionName": "1.10.9",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/cd1be51584e1179ee256cd752645ba76ca297ff3/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Larger TV preview, clearer guide timing and better focus on the playing channel in Favorites. Browse one row of posters with scrolling titles. Series open on Season 1 with My List on the episode screen. Back restores your place in Settings."
 }
