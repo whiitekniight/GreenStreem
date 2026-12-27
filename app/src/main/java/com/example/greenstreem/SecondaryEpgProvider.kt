@@ -445,11 +445,18 @@ object SecondaryEpgProvider {
                         val stop = parseXmltvTime(parser.getAttributeValue(null, "stop"))
                         var title = ""
                         var desc = ""
+                        var subtitle = ""
+                        var episode: String? = null
 
                         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "programme")) {
                             if (parser.eventType == XmlPullParser.START_TAG) {
                                 when (parser.name) {
                                     "title" -> title = cleanXmltvText(parser.nextText().orEmpty())
+                                    "sub-title" -> subtitle = cleanXmltvText(parser.nextText().orEmpty())
+                                    "episode-num" -> {
+                                        val system=parser.getAttributeValue(null,"system")
+                                        episode=RecordingNames.xmlCode(system,parser.nextText().orEmpty()) ?: episode
+                                    }
                                     "desc" -> desc = cleanXmltvText(parser.nextText().orEmpty())
                                 }
                             }
@@ -469,7 +476,7 @@ object SecondaryEpgProvider {
                                 channelKey = channelKey,
                                 epgId = channelRaw,
                                 title = title,
-                                description = desc,
+                                description = RecordingNames.description(episode,subtitle,desc),
                                 startTimestamp = start,
                                 stopTimestamp = stop
                             )
@@ -521,11 +528,18 @@ object SecondaryEpgProvider {
                         val stop = parseXmltvTime(parser.getAttributeValue(null, "stop"))
                         var title = ""
                         var desc = ""
+                        var subtitle = ""
+                        var episode: String? = null
 
                         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "programme")) {
                             if (parser.eventType == XmlPullParser.START_TAG) {
                                 when (parser.name) {
                                     "title" -> title = parser.nextText().orEmpty()
+                                    "sub-title" -> subtitle = cleanXmltvText(parser.nextText().orEmpty())
+                                    "episode-num" -> {
+                                        val system=parser.getAttributeValue(null,"system")
+                                        episode=RecordingNames.xmlCode(system,parser.nextText().orEmpty()) ?: episode
+                                    }
                                     "desc" -> desc = parser.nextText().orEmpty()
                                 }
                             }
@@ -544,7 +558,7 @@ object SecondaryEpgProvider {
                                 id = "${channel}_${start}",
                                 epgId = channelRaw,
                                 title = title,
-                                description = desc,
+                                description = RecordingNames.description(episode,subtitle,desc),
                                 start = start.toString(),
                                 end = stop.toString(),
                                 startTimestamp = start,

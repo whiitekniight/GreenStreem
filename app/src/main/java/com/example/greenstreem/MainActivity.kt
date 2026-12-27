@@ -1094,6 +1094,14 @@ class MainActivity : FragmentActivity() {
             panel.action("▶", if (upcoming || ended) "Watch live" else "Play") {
                 playChannel(channel, openInGuide = false)
             }
+            val seriesTitle = RecordingNames.showName(DataUtils.decodeBase64(program?.title).trim())
+            if (program != null && seriesTitle.isNotBlank() && !(server && remote == null)) {
+                val existing = RecordingSeries.matching(activity,channel,seriesTitle).firstOrNull()
+                panel.action("◉", if(existing==null) "Record series" else "Manage series") {
+                    if(existing!=null) openRecordings(series=true)
+                    else showSeriesPreview(channel,program,seriesTitle)
+                }
+            }
             if (count == 1) {
                 val action = if (active) "Stop recording" else "Cancel recording"
                 panel.action("■", action, danger = true) {
@@ -1115,13 +1123,13 @@ class MainActivity : FragmentActivity() {
                     recordingDialog(channel, program, false, localJob = local.singleOrNull(), remoteJob = jobs.singleOrNull())
                 }
             } else if (count == 0 && !(server && remote == null)) {
-                if (program != null && !ended) panel.action("↻", "Repeat") {
+                if (program != null && !ended) panel.action("↻", "Repeat", more = true) {
                     recordingDialog(channel, program, false, repeatSlot = true)
                 }
                 panel.action("●", if (program == null || ended) "Record live" else "Record") {
                     recordingDialog(channel, program?.takeUnless { ended }, !upcoming)
                 }
-                if (upcoming || ended) panel.action("●", "Record now", more = true) {
+                if (upcoming) panel.action("●", "Record now", more = true) {
                     recordingDialog(channel, null, true)
                 }
             }
@@ -1129,6 +1137,43 @@ class MainActivity : FragmentActivity() {
             panel.action("⋯", "Channel options", more = true) { showChannelOptions(channel) }
             panel.show()
         }
+    }
+
+    private fun recordingUrl(channel:Channel) =
+        if (isM3uPlaylist()) channel.streamUrl else buildLiveStreamUrl(channel.id,LIVE_STREAM_FORMAT_TS)
+
+    private fun showSeriesPreview(channel:Channel, program:XtreamEpgListing, title:String) {
+        val guide = listOf(program) + epgCacheByStreamId[channel.id.toInt()].orEmpty()
+        val from=program.startTimestamp*1000
+        val slots=SeriesAirings.matches(title,RecordingSeries.airings(guide),System.currentTimeMillis(),from)
+        val format=java.text.SimpleDateFormat("EEE, MMM d  ·  h:mm a",java.util.Locale.getDefault())
+        val times=slots.take(3).joinToString("\n") {
+            val file=RecordingNames.episode(it.title,it.description,it.start).file
+            format.format(java.util.Date(it.start)) + if (RecordingNames.numbered(file)) "  ·  "+file.removeSuffix(".ts") else ""
+        } + if(slots.size>3) "\n+ "+(slots.size-3)+" more" else ""
+        val target=RecordingLocalFolders.destination(this)
+        val panel=GuideRecordingDialog(this)
+        panel.program(channel,program,"Record series  ·  "+(target ?: "Choose storage"),false)
+        panel.note("All airings of $title on ${channel.name}, including reruns. GreenStreem adds matches when this channel’s guide refreshes. Conflicts are skipped.\n\n${slots.size} matching airings\n$times")
+        when {
+            target==null -> panel.action("▤","Choose storage") { openRecordings(chooseStorage=true) }
+            !PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this) ->
+                panel.action("⚙","Allow scheduling") { recordingDialog(channel,program,false) }
+            slots.isNotEmpty() -> panel.action("◉","Confirm series") {
+                lifecycleScope.launch {
+                    runCatching {
+                        RecordingSeries.schedule(this@MainActivity,channel,recordingUrl(channel),guide,title,from)
+                    }.onSuccess { result ->
+                        refreshRecordingMarkers()
+                        val note = if(result.added==0) result.problem ?: "No free airings to schedule. Check Scheduled."
+                            else "Series saved · ${result.added} scheduled · ${result.skipped} skipped"
+                        Toast.makeText(this@MainActivity,note,Toast.LENGTH_LONG).show()
+                    }.onFailure { Toast.makeText(this@MainActivity,"Couldn't schedule series. Check storage and recorder.",Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+        panel.action("×","Cancel") {}
+        panel.show()
     }
 
     private fun recordingDialog(channel: Channel, listing: XtreamEpgListing?, immediate: Boolean,
@@ -1205,7 +1250,12 @@ class MainActivity : FragmentActivity() {
                     val gs=if(!test && !immediate) listing!!.startTimestamp*1000 else start
                     val ge=if(!test && listing != null) listing.stopTimestamp*1000 else end
                     if(PcRecorder.enabled(this@MainActivity)) PcRecorder.schedule(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
-                    else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
+                    else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition],
+                        episode=if(!test && mode=="once" && listing!=null) {
+                            val description=DataUtils.decodeBase64(listing.description)
+                            if(RecordingNames.numbered(title) || RecordingNames.numbered(description))
+                                RecordingNames.episode(title,description,listing.startTimestamp*1000) else null
+                        } else null)
                 }.onSuccess {
                     refreshRecordingMarkers()
                     Toast.makeText(this@MainActivity,if(PcRecorder.enabled(this@MainActivity)) "Recorder confirmed. This device can now be off." else if(test) "Test starts in 10 seconds" else "Recording scheduled",Toast.LENGTH_LONG).show()
@@ -2683,12 +2733,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun openRecordings(chooseStorage: Boolean = false) {
+    private fun openRecordings(chooseStorage: Boolean = false, series: Boolean = false) {
         if (BuildConfig.PLAY_STORE_BUILD) return
         suppressExitOnUserLeaveHint = true
         muteForInternalActivity()
         postInternalActivityMutePasses()
-        recordingsLauncher?.launch(Intent(this, RecordingsActivity::class.java).putExtra("choose_storage", chooseStorage))
+        recordingsLauncher?.launch(Intent(this, RecordingsActivity::class.java).putExtra("choose_storage", chooseStorage).putExtra("series",series))
     }
 
     private fun launchInternalActivity(intent: Intent) {
@@ -4708,6 +4758,16 @@ class MainActivity : FragmentActivity() {
 
     private fun cacheEpg(streamId: Int, listings: List<XtreamEpgListing>) {
         epgCacheByStreamId[streamId] = listings
+        if (!BuildConfig.PLAY_STORE_BUILD && listings.isNotEmpty() && RecordingSeries.rules(this).isNotEmpty() &&
+            ProEntitlement.isProUnlocked(this)) {
+            val channel=currentLiveChannels.firstOrNull { it.id.toInt()==streamId }
+            if(channel!=null && RecordingSeries.matching(this,channel).isNotEmpty()) {
+                lifecycleScope.launch {
+                    runCatching { RecordingSeries.schedule(this@MainActivity,channel,recordingUrl(channel),listings) }
+                        .onSuccess { if(it.added>0) refreshRecordingMarkers() }
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         lifecycleScope.launch(Dispatchers.IO) {
             db.epgCacheDao().upsert(

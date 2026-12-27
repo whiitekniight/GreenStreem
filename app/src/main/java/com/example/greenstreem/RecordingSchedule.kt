@@ -12,10 +12,10 @@ import java.util.UUID
 object RecordingSchedule {
     data class Job(val id: String, val title: String, val channel: String, val url: String,
         val start: Long, val end: Long, val server: String, val share: String, val folder: String,
-        val file: String, val state: String = "Scheduled", val bytes: Long = 0, val detail: String = "", val treeUri: String = "", val outputUri: String = "", val weekly: Boolean = false, val series: String = "", val zone: String = java.util.TimeZone.getDefault().id, val guideStart: Long = start, val guideEnd: Long = end, val repeatMode: String = if(weekly) "weekly" else "once", val padBefore: Int = 0, val padAfter: Int = 0) {
+        val file: String, val state: String = "Scheduled", val bytes: Long = 0, val detail: String = "", val treeUri: String = "", val outputUri: String = "", val weekly: Boolean = false, val series: String = "", val zone: String = java.util.TimeZone.getDefault().id, val guideStart: Long = start, val guideEnd: Long = end, val repeatMode: String = if(weekly) "weekly" else "once", val padBefore: Int = 0, val padAfter: Int = 0, val nas: String = "", val showFolder: String = "") {
         fun repeating() = repeatMode != "once" || weekly
         fun json() = JSONObject().apply {
-            put("guideStart",guideStart); put("guideEnd",guideEnd); put("weekly",repeating()); put("repeatMode",repeatMode); put("padBefore",padBefore); put("padAfter",padAfter); put("series",series); put("zone",zone); put("id",id); put("title",title); put("channel",channel); put("url",url)
+            put("showFolder",showFolder); put("nas",nas); put("guideStart",guideStart); put("guideEnd",guideEnd); put("weekly",repeating()); put("repeatMode",repeatMode); put("padBefore",padBefore); put("padAfter",padAfter); put("series",series); put("zone",zone); put("id",id); put("title",title); put("channel",channel); put("url",url)
             put("start",start); put("end",end); put("server",server); put("share",share)
             put("treeUri",treeUri); put("outputUri",outputUri); put("folder",folder); put("file",file); put("state",state); put("bytes",bytes); put("detail",detail)
         }
@@ -26,7 +26,7 @@ object RecordingSchedule {
             Job(it.getString("id"),it.getString("title"),it.getString("channel"),it.getString("url"),
                 it.getLong("start"),it.getLong("end"),it.getString("server"),it.getString("share"),
                 it.getString("folder"),it.getString("file"),it.optString("state","Scheduled"),
-                it.optLong("bytes"),it.optString("detail"),it.optString("treeUri"),it.optString("outputUri"),it.optBoolean("weekly"),it.optString("series"),it.optString("zone",java.util.TimeZone.getDefault().id),it.optLong("guideStart",it.getLong("start")),it.optLong("guideEnd",it.getLong("end")),it.optString("repeatMode",if(it.optBoolean("weekly")) "weekly" else "once"),it.optInt("padBefore"),it.optInt("padAfter"))
+                it.optLong("bytes"),it.optString("detail"),it.optString("treeUri"),it.optString("outputUri"),it.optBoolean("weekly"),it.optString("series"),it.optString("zone",java.util.TimeZone.getDefault().id),it.optLong("guideStart",it.getLong("start")),it.optLong("guideEnd",it.getLong("end")),it.optString("repeatMode",if(it.optBoolean("weekly")) "weekly" else "once"),it.optInt("padBefore"),it.optInt("padAfter"),it.optString("nas"),it.optString("showFolder"))
         }}
     }
     @Synchronized fun save(c: Context, job: Job) {
@@ -42,7 +42,7 @@ object RecordingSchedule {
         c.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
             maxOf(System.currentTimeMillis()+1000,job.start),pending(c,job.id))
     }
-    fun add(c: Context, title: String, channel: String, url: String, start: Long, end: Long, weekly: Boolean = false, guideStart: Long = start, guideEnd: Long = end, repeatMode: String = if(weekly) "weekly" else "once", padBefore: Int = 0, padAfter: Int = 0): Job {
+    @Synchronized internal fun add(c: Context, title: String, channel: String, url: String, start: Long, end: Long, weekly: Boolean = false, guideStart: Long = start, guideEnd: Long = end, repeatMode: String = if(weekly) "weekly" else "once", padBefore: Int = 0, padAfter: Int = 0, jobId: String = UUID.randomUUID().toString(), episode: RecordingNames.Name? = null): Job {
         require(android.net.Uri.parse(url).scheme in listOf("http", "https")) { "This channel has no supported recording URL" }
         require(!android.net.Uri.parse(url).path.orEmpty().endsWith(".m3u8",true)) { "HLS-only channel recording is not supported yet; choose a transport-stream channel" }
         require(end>start && end-maxOf(start,System.currentTimeMillis())<=24*3600000L) { "Choose a recording of up to 24 hours" }
@@ -63,24 +63,32 @@ object RecordingSchedule {
         require(jobs(c).none { (it.repeating() || it.state in listOf("Scheduled","Recording")) && overlaps(firstStart,firstEnd,repeatMode,java.util.TimeZone.getDefault().id,it) }) {
             "Another recording overlaps this program. Only one recording at a time is supported."
         }
-        val p = c.getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
+        val profile = RecordingLocalFolders.profile(c)
+        val p = RecordingLocalFolders.network(c,profile)
         val server = p.getString(DownloadPrefs.KEY_SMB_SERVER,"").orEmpty()
         val share = p.getString(DownloadPrefs.KEY_SMB_SHARE,"").orEmpty()
-        val tree = p.getString("recording_tree_uri", "").orEmpty()
+        val tree = c.getSharedPreferences(DownloadPrefs.PREFS_NAME,0).getString("recording_tree_uri", "").orEmpty()
         require(tree.isNotBlank() || (server.isNotBlank() && share.isNotBlank())) { "Choose a recording folder first" }
         if(tree.isNotBlank()) {
             if(RecordingLocalFolders.direct(tree)) require(RecordingLocalFolders.directory(c,tree).canWrite()) { "Recording storage is unavailable" }
             else require(c.contentResolver.persistedUriPermissions.any { it.uri.toString()==tree && it.isWritePermission }) { "Select your local or USB recording folder again" }
         }
         val folder = p.getString(DownloadPrefs.KEY_SMB_FOLDER,"").orEmpty()
-        val id = UUID.randomUUID().toString()
-        val job = Job(id,title,channel,url,firstStart,firstEnd,server,share,folder,
-            "${DownloadPrefs.cleanPathSegment(title)}-${firstStart}-${id.take(8)}.ts", treeUri=tree, weekly=repeatMode!="once", series=if(repeatMode!="once") id else "",guideStart=firstGuideStart,guideEnd=firstGuideEnd,repeatMode=repeatMode,padBefore=padBefore,padAfter=padAfter)
+        val id = jobId
+        check(jobs(c).none { it.id == id }) { "Already scheduled" }
+        val show=episode?.folder.orEmpty()
+        val destFolder=if(tree.isBlank() && show.isNotBlank()) DownloadPrefs.joinPath(folder,show) else folder
+        val name=episode?.file?.let { file ->
+            if(jobs(c).any { it.showFolder==show && it.file==file }) RecordingNames.fallback(file,id) else file
+        }
+        val job = Job(id,title,channel,url,firstStart,firstEnd,server,share,destFolder,
+            name ?: "${DownloadPrefs.cleanPathSegment(title)}-${firstStart}-${id.take(8)}.ts", treeUri=tree, nas=profile, showFolder=show, weekly=repeatMode!="once", series=if(repeatMode!="once") id else "",guideStart=firstGuideStart,guideEnd=firstGuideEnd,repeatMode=repeatMode,padBefore=padBefore,padAfter=padAfter)
         save(c,job)
         try { arm(c,job) } catch(e: Exception) { save(c,job.copy(state="Failed",detail="Could not schedule alarm")); throw e }
         return job
     }
     private fun overlaps(start: Long,end: Long,repeatMode: String,zone: String,job: Job): Boolean {
+        if (repeatMode=="once" && !job.repeating()) return start<job.end && end>job.start
         val horizon=maxOf(start,job.start)+370L*86400000
         val floor=maxOf(start,job.start)-86400000
         fun slots(a: Long,b: Long,mode: String,tz: String)=sequence {
@@ -155,7 +163,7 @@ object RecordingSchedule {
         }
         c.getSystemService(AlarmManager::class.java).cancel(pending(c,job.id))
         save(c,job.copy(state=if(job.state in listOf("Scheduled","Recording")) "Cancelled" else job.state,weekly=false,repeatMode="once"))
-        c.startService(Intent(c,RecordingService::class.java).setAction("stop").putExtra("id",job.id))
+        if(job.state=="Recording" || RecordingService.isRecording(job.id)) c.startService(Intent(c,RecordingService::class.java).setAction("stop").putExtra("id",job.id))
     }
 
     @Synchronized fun edit(c: Context, job: Job, repeatMode: String, before: Int, after: Int): Job {

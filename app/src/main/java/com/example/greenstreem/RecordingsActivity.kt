@@ -58,7 +58,7 @@ class RecordingsActivity : AppCompatActivity() {
         setColor(color)
         cornerRadius = px(radius).toFloat()
     }
-    private fun chip(label: String, selected: Boolean = false, action: () -> Unit) = TextView(this).apply {
+    internal fun chip(label: String, selected: Boolean = false, tint: Int? = null, action: () -> Unit) = TextView(this).apply {
         text = label
         textSize = if (narrow) 13f else 15f
         gravity = android.view.Gravity.CENTER
@@ -74,7 +74,7 @@ class RecordingsActivity : AppCompatActivity() {
             }
             setStroke(px(2),Color.WHITE)
         }
-        val rest = panel(if (selected) 0xff35435a.toInt() else 0xff292e39.toInt(), 24)
+        val rest = panel(tint ?: if (selected) 0xff35435a.toInt() else 0xff292e39.toInt(), 24)
         if (selected) rest.setStroke(px(1), AppearanceTheme.accentColor(this@RecordingsActivity))
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed),active)
@@ -135,6 +135,7 @@ class RecordingsActivity : AppCompatActivity() {
             }
         })
         showJobs()
+        if (state == null && intent.getBooleanExtra("series",false)) seriesList()
         if (state == null && intent.getBooleanExtra("choose_storage", false)) chooseRecordingStorage()
     }
     override fun onResume() {
@@ -177,8 +178,12 @@ class RecordingsActivity : AppCompatActivity() {
         },1f)
         val tools = if (narrow) line() else heading
         val toolWeight = if (narrow) 1f else 0f
-        tools.place(chip("Storage") { chooseRecordingStorage() }, toolWeight)
+        if(destination!=null) tools.place(chip("Storage") { chooseRecordingStorage() }, toolWeight)
         tools.place(chip("Advanced") { advancedOptions() }, toolWeight)
+        val setup = line()
+        setup.place(chip("Record to NAS", tint=0xff334ea3.toInt()) { RecordingSetup(this,::showJobs).start(false) },1f)
+        setup.place(chip("Record to USB", tint=0xff116659.toInt()) { RecordingSetup(this,::showJobs).start(true) },1f)
+        setup.place(chip("Series", tint=0xff674092.toInt()) { seriesList() },if(narrow) .65f else 1f)
         val toolbar = line()
         tabs.clear()
         if (selectedRecordingIds.isEmpty()) {
@@ -208,7 +213,7 @@ class RecordingsActivity : AppCompatActivity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         status.place(storage,1f)
-        status.place(chip(if (destination == null) "Choose storage" else "TV guide") {
+        status.place(chip(if (destination == null) "Other storage" else "TV guide") {
             if (destination == null) chooseRecordingStorage() else openGuide()
         })
         if (!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) {
@@ -263,7 +268,8 @@ class RecordingsActivity : AppCompatActivity() {
                 holder.addView(summary)
                 holder.addView(TextView(this@RecordingsActivity).apply {
                     val date=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(start))
-                    text = "$channel  ·  $date" + (if (repeating) "  ·  ${repeatLabel(mode)}" else "") +
+                    val episode=row.local?.takeIf { it.showFolder.isNotBlank() }?.file?.removeSuffix(".ts")
+                    text = (episode?.let { "$it\n" }.orEmpty()) + "$channel  ·  $date" + (if (RecordingSeries.owns(this@RecordingsActivity,row.id)) "  ·  Series" else "") + (if (repeating) "  ·  ${repeatLabel(mode)}" else "") +
                         (if (row.pending() && (before+after)>0) "  ·  ${before}m early / ${after}m late" else "") +
                         (if (state=="Failed") "\n"+(row.local?.detail ?: row.remote?.optString("detail")).orEmpty() else "")
                     setTextColor(0xffc4d0dc.toInt())
@@ -308,7 +314,7 @@ class RecordingsActivity : AppCompatActivity() {
         card.addView(TextView(this).apply {
             text = (if (destination == null) "Choose where to save, then open the TV guide." else "Open the TV guide.") +
                 " Hold OK on a show or press and hold on a touchscreen.\n" +
-                "Choose Record for one show or Repeat for the same time slot." +
+                "Choose Record for one show or Record series for all airings on that channel." +
                 (if (PcRecorder.enabled(this@RecordingsActivity)) "\nKeep your recording server on." else "\nKeep this device awake and connected while recording.")
             setTextColor(0xffe0e6f3.toInt())
             textSize = 15f
@@ -332,9 +338,29 @@ class RecordingsActivity : AppCompatActivity() {
         finish()
     }
 
+    private fun seriesList() {
+        val rules=RecordingSeries.rules(this)
+        val builder=AlertDialog.Builder(this).setTitle("Series").setNegativeButton("Close",null)
+        if(rules.isEmpty()) {
+            builder.setMessage("Hold OK on a show in the TV guide and choose Record series. GreenStreem follows that title on the same channel as the guide refreshes, including reruns.")
+                .setPositiveButton("Open TV guide") { _,_ -> openGuide() }
+        } else builder.setItems(rules.map { it.getString("title")+"  ·  "+it.getString("channel") }.toTypedArray()) { _,index ->
+            val rule=rules[index]
+            AlertDialog.Builder(this).setTitle(rule.getString("title"))
+                .setMessage("All airings on "+rule.getString("channel")+". Stopping the series cancels its upcoming recordings. Saved shows and recordings in progress are kept.")
+                .setNegativeButton("Keep series",null).setPositiveButton("Stop series") { _,_ ->
+                    lifecycleScope.launch {
+                        runCatching { RecordingSeries.stop(this@RecordingsActivity,rule) }
+                            .onSuccess { showJobs() }.onFailure { Toast.makeText(this@RecordingsActivity,"Could not stop the series. Check the recorder and try again.",Toast.LENGTH_LONG).show() }
+                    }
+                }.show()
+        }
+        builder.show()
+    }
+
     private fun recordingHelp() {
         AlertDialog.Builder(this).setTitle("How recording works")
-            .setMessage("Saved shows are ready to watch. Scheduled shows are waiting to start or recording now. All activity includes cancelled and failed recordings.\n\nHold OK on a show in the guide and choose Record. Repeat uses the same channel and time even when the show changes.\n\nDevice, USB and network recordings need this device awake. To record while it is off, pair an always-on computer under Advanced.")
+            .setMessage("Saved shows are ready to watch. Scheduled shows are waiting to start or recording now. All activity includes cancelled and failed recordings.\n\nHold OK on a show in the guide and choose Record. Record series follows the title on that channel. Repeat uses the same channel and time even when the show changes.\n\nDevice, USB and network recordings need this device awake. To record while it is off, pair an always-on computer under Advanced.")
             .setPositiveButton("Got it",null).show()
     }
 
@@ -358,20 +384,22 @@ class RecordingsActivity : AppCompatActivity() {
         val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
         val tree=prefs.getString("recording_tree_uri", "").orEmpty()
         val choices = linkedMapOf<String, () -> Unit>()
-        choices["This device or USB drive"] = { chooseBuiltInStorage() }
-        if (!prefs.getString(DownloadPrefs.KEY_SMB_SERVER, null).isNullOrBlank() &&
-            !prefs.getString(DownloadPrefs.KEY_SMB_SHARE, null).isNullOrBlank()) {
-            choices["Use my network folder"] = {
+        choices["Record to NAS"] = { RecordingSetup(this,::showJobs).start(false) }
+        choices["Record to USB"] = { RecordingSetup(this,::showJobs).start(true) }
+        choices["Device storage or removable drive"] = { chooseBuiltInStorage() }
+        val network = RecordingLocalFolders.network(this)
+        if (!network.getString(DownloadPrefs.KEY_SMB_SERVER,null).isNullOrBlank() &&
+            !network.getString(DownloadPrefs.KEY_SMB_SHARE,null).isNullOrBlank()) {
+            choices["Use my saved network folder"] = {
                 prefs.edit().remove("recording_tree_uri").apply()
                 showJobs()
             }
         }
-        choices["Set up a network folder"] = {
-            AlertDialog.Builder(this).setTitle("Network folder")
-                .setMessage("Downloads and recordings share this network folder. Saving a new one changes it for both. If you currently record on this device or USB, return to Storage and choose Use my network folder to switch.")
-                .setPositiveButton("Continue") { _, _ ->
-                    startActivity(Intent(this,DownloadSettingsActivity::class.java).putExtra("recording_network_setup", true))
-                }.setNegativeButton("Cancel", null).show()
+        if (RecordingLocalFolders.profile(this).isNotBlank() && !prefs.getString(DownloadPrefs.KEY_SMB_SHARE,null).isNullOrBlank()) {
+            choices["Use original downloads folder"] = {
+                prefs.edit().remove("recording_tree_uri").remove("recording_nas").apply()
+                showJobs()
+            }
         }
         choices["Browse other folders"] = {
             runCatching {

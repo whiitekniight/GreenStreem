@@ -13,8 +13,8 @@ object SmbBrowser {
     data class Entry(val name: String, val isDirectory: Boolean)
     data class RecordingFile(val name: String, val size: Long, val modified: Long)
 
-    fun listRecordings(c: android.content.Context, server: String, share: String, folder: String): List<RecordingFile> {
-        val p=c.getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
+    fun listRecordings(c: android.content.Context, server: String, share: String, folder: String, profile: String): List<RecordingFile> {
+        val p=RecordingLocalFolders.network(c,profile)
         val directory=SmbFile(directoryUrl(server,share,folder),context(
             p.getString(DownloadPrefs.KEY_SMB_USERNAME,"").orEmpty(),p.getString(DownloadPrefs.KEY_SMB_PASSWORD,"").orEmpty()))
         return directory.use { dir -> dir.listFiles().orEmpty().mapNotNull { child -> child.use {
@@ -55,6 +55,27 @@ object SmbBrowser {
         return target.outputStream
     }
 
+    fun testRecordingFolder(server: String, user: String, password: String, share: String, folder: String) {
+        val name = "GreenStreem-test-${java.util.UUID.randomUUID()}.tmp"
+        SmbFile(fileUrl(server,share,folder,name),context(user,password)).use { probe ->
+            probe.createNewFile()
+            try { probe.outputStream.use { it.write(0) } }
+            finally { probe.delete() }
+        }
+    }
+
+    fun prepareEpisode(job:RecordingSchedule.Job,user:String,password:String):String {
+        val ctx=context(user,password)
+        require(job.folder.substringAfterLast('/')==job.showFolder && RecordingNames.segment(job.showFolder)==job.showFolder)
+        SmbFile(directoryUrl(job.server,job.share,job.folder),ctx).use { dir ->
+            if(!dir.exists()) dir.mkdir()
+            require(dir.isDirectory)
+        }
+        return SmbFile(fileUrl(job.server,job.share,job.folder,job.file),ctx).use {
+            if(it.exists()) RecordingNames.fallback(job.file,job.id) else job.file
+        }
+    }
+
     fun openRecordingOutput(server: String, username: String, password: String, share: String, folder: String, fileName: String): OutputStream {
         val ctx = context(username, password)
         val directory = SmbFile(directoryUrl(server, share, folder), ctx)
@@ -70,7 +91,7 @@ object SmbBrowser {
 
     fun deleteRecording(c: android.content.Context, job: RecordingSchedule.Job) {
         require(job.file.isNotBlank() && '/' !in job.file && '\\' !in job.file) { "Invalid recording filename" }
-        val p=c.getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
+        val p=RecordingLocalFolders.network(c,job.nas)
         val target=SmbFile(fileUrl(job.server,job.share,job.folder,job.file),
             context(p.getString(DownloadPrefs.KEY_SMB_USERNAME,"").orEmpty(),p.getString(DownloadPrefs.KEY_SMB_PASSWORD,"").orEmpty()))
         if(target.exists()) {
@@ -80,7 +101,7 @@ object SmbBrowser {
     }
 
     fun openRandomAccess(c: android.content.Context, job: RecordingSchedule.Job): jcifs.smb.SmbRandomAccessFile {
-        val p = c.getSharedPreferences(DownloadPrefs.PREFS_NAME, 0)
+        val p = RecordingLocalFolders.network(c,job.nas)
         return jcifs.smb.SmbRandomAccessFile(SmbFile(fileUrl(job.server, job.share, job.folder, job.file),
             context(p.getString(DownloadPrefs.KEY_SMB_USERNAME, "").orEmpty(), p.getString(DownloadPrefs.KEY_SMB_PASSWORD, "").orEmpty())), "r")
     }

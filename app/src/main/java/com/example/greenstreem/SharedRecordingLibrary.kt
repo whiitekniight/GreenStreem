@@ -44,19 +44,33 @@ internal object SharedRecordingLibrary {
                 result.add(Item(id(uri),jobs.find { job -> job.outputUri==uri }?.title ?: name,it.getLong(2),it.getLong(3),uri))
             } }; result
         } else {
-            val server=p.getString(DownloadPrefs.KEY_SMB_SERVER,"").orEmpty()
-            val share=p.getString(DownloadPrefs.KEY_SMB_SHARE,"").orEmpty()
+            val profile=RecordingLocalFolders.profile(c)
+            val nas=RecordingLocalFolders.network(c,profile)
+            val server=nas.getString(DownloadPrefs.KEY_SMB_SERVER,"").orEmpty()
+            val share=nas.getString(DownloadPrefs.KEY_SMB_SHARE,"").orEmpty()
             require(server.isNotBlank() && share.isNotBlank()) { "Choose a local / USB or network recording folder first" }
-            val folder=p.getString(DownloadPrefs.KEY_SMB_FOLDER,"").orEmpty()
-            SmbBrowser.listRecordings(c,server,share,folder).filter { file ->
+            val folder=nas.getString(DownloadPrefs.KEY_SMB_FOLDER,"").orEmpty()
+            SmbBrowser.listRecordings(c,server,share,folder,profile).filter { file ->
                 active.none { it.server==server && it.share==share && it.folder==folder && it.file==file.name }
             }.map { file ->
                 val key=id("$server/$share/$folder/${file.name}")
-                val job=RecordingSchedule.Job(key,file.name,"","",file.modified,0,server,share,folder,file.name,"Completed",file.size)
+                val job=RecordingSchedule.Job(key,file.name,"","",file.modified,0,server,share,folder,file.name,"Completed",file.size,nas=profile)
                 Item(key,jobs.find { it.server==server && it.share==share && it.folder==folder && it.file==file.name }?.title ?: file.name,file.size,file.modified,job=job)
             }
         }
-        return items.sortedByDescending { it.modified }
+        // Include only nested files created by this recorder, never scan unrelated subfolders.
+        val episodes=jobs.filter { job ->
+            job.showFolder.isNotBlank() && job.bytes>0 && job !in active && job.treeUri==tree &&
+                (if(tree.isNotBlank()) job.outputUri.isNotBlank() else {
+                    val nas=RecordingLocalFolders.network(c)
+                    job.nas==RecordingLocalFolders.profile(c) && job.server==nas.getString(DownloadPrefs.KEY_SMB_SERVER,"") &&
+                        job.share==nas.getString(DownloadPrefs.KEY_SMB_SHARE,"") &&
+                        job.folder==DownloadPrefs.joinPath(nas.getString(DownloadPrefs.KEY_SMB_FOLDER,"").orEmpty(),job.showFolder)
+                })
+        }.map { job ->
+            Item(id(job.id),job.showFolder+" · "+job.file.removeSuffix(".ts"),job.bytes,job.start,job.outputUri,job)
+        }
+        return (items+episodes).sortedByDescending { it.modified }
     }
     fun open(c: Context, item: Item, offset: Long): InputStream {
         if(item.uri.isNotBlank()) {

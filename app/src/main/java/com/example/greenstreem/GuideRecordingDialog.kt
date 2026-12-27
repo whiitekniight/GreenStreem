@@ -41,7 +41,7 @@ internal class GuideRecordingDialog(private val host: Activity) : Dialog(host) {
         val root = LinearLayout(host).apply {
             orientation = if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             setPadding(px(20), px(22), px(20), px(22))
-            background = shape(0xff252529.toInt(), 18)
+            background = AppearanceTheme.panel(host,.32f,18)
         }
         val now = System.currentTimeMillis()
         val start = (listing?.startTimestamp ?: 0L) * 1000
@@ -100,6 +100,10 @@ internal class GuideRecordingDialog(private val host: Activity) : Dialog(host) {
         pill(head, "×", "Close") { }
     }
 
+    fun note(text:String) {
+        body.addView(label(text,15).apply { setPadding(0,px(10),0,px(5)) },1)
+    }
+
     fun action(icon: String, name: String, more: Boolean = false, danger: Boolean = false, run: () -> Unit) {
         val row = if (more) extras else controls
         val button = pill(row, icon, name, danger, run)
@@ -108,7 +112,14 @@ internal class GuideRecordingDialog(private val host: Activity) : Dialog(host) {
 
     private fun pill(row: LinearLayout, icon: String, name: String, danger: Boolean = false, run: () -> Unit): View {
         val close = name == "Close"
-        val normal = shape(if (danger) 0xff542831.toInt() else 0xff39393f.toInt(), 26)
+        val normal = shape(when {
+            danger -> 0xff812943.toInt()
+            name.contains("series",true) -> 0xff674092.toInt()
+            icon == "●" -> 0xff76263e.toInt()
+            icon == "▶" -> 0xff155f56.toInt()
+            name == "Recordings" -> 0xff334ea3.toInt()
+            else -> 0xff374057.toInt()
+        }, 26)
         val focus = shape(0xff343440.toInt(), 26).apply {
             AppearanceTheme.fade(host)?.let { orientation = GradientDrawable.Orientation.LEFT_RIGHT; colors = intArrayOf(it.start,it.end) }
             setStroke(px(2),if (AppearanceTheme.fade(host) == null) accent else Color.WHITE)
@@ -128,7 +139,7 @@ internal class GuideRecordingDialog(private val host: Activity) : Dialog(host) {
             if (!close) addView(label(name, 14).apply { setPadding(px(7),0,0,0) })
             setOnClickListener { dismiss(); run() }
         }
-        if (compact && row.childCount >= 2) row.orientation = LinearLayout.VERTICAL
+        if ((compact && row.childCount >= 2) || (row.childCount >= 3 && host.resources.configuration.screenWidthDp < 950)) row.orientation = LinearLayout.VERTICAL
         row.addView(button, LinearLayout.LayoutParams(if (close) px(44) else -2,-2).apply {
             if (!close) { topMargin = px(12); marginEnd = px(8) }
         })

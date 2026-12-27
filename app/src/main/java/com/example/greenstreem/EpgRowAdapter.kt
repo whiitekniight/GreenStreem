@@ -574,8 +574,20 @@ class EpgRowAdapter(
             if (visibilityEditMode) onVisibilityToggleClick(channel) else onProgramClick(channel, listing)
         }
         
-        // ADDED: Handle Long Click for Favorites
+        // Some remotes send a long-press key flag before the normal View timer expires.
+        var held = false
+        view.setOnKeyListener { v, key, event ->
+            if (key != android.view.KeyEvent.KEYCODE_DPAD_CENTER && key != android.view.KeyEvent.KEYCODE_ENTER) return@setOnKeyListener false
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) held=false
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.isLongPress && !held) {
+                v.cancelLongPress()
+                v.isPressed=false
+                v.performLongClick()
+            }
+            held
+        }
         view.setOnLongClickListener {
+            held=true
             if (!visibilityEditMode) onProgramLongClick(channel, listing)
             true 
         }
@@ -668,6 +680,7 @@ class EpgRowAdapter(
             card.animate().cancel()
             card.setOnClickListener(null)
             card.setOnLongClickListener(null)
+            card.setOnKeyListener(null)
             card.onFocusChangeListener = null
         }
         Glide.with(holder.itemView.context).clear(holder.ivLogo)

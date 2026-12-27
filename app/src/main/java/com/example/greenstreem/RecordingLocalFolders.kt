@@ -7,15 +7,21 @@ import java.io.File
 
 /** App-owned recording folders for TVs which have no Storage Access Framework picker. */
 internal object RecordingLocalFolders {
+    // A job keeps the NAS profile it was created with. Blank means the original downloads settings.
+    fun profile(c: Context) = c.getSharedPreferences(DownloadPrefs.PREFS_NAME,0).getString("recording_nas","").orEmpty()
+    fun network(c: Context, id: String = profile(c)) =
+        c.getSharedPreferences(if(id.isBlank()) DownloadPrefs.PREFS_NAME else "recordingNas_$id",0)
+
     fun destination(c: Context): String? {
         if (PcRecorder.enabled(c)) return "GreenStreem Server"
         val prefs = c.getSharedPreferences(DownloadPrefs.PREFS_NAME, 0)
         val tree = prefs.getString("recording_tree_uri", "").orEmpty()
         if (tree.isNotBlank()) return if (direct(tree)) label(c, tree) else "Local / USB folder"
-        val server = prefs.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
-        val share = prefs.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
+        val nas = network(c)
+        val server = nas.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
+        val share = nas.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
         if (server.isBlank() || share.isBlank()) return null
-        return "Network folder · " + listOf(share, prefs.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty())
+        return "Network folder · " + listOf(share, nas.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty())
             .filter { it.isNotBlank() }.joinToString("/")
     }
 
@@ -43,16 +49,30 @@ internal object RecordingLocalFolders {
     fun file(c: Context,uri: String): File {
         require(direct(uri)) { "Not a local recording file" }
         val file=File(requireNotNull(Uri.parse(uri).path)).canonicalFile
-        require(available(c).any { it.folder.canonicalFile==file.parentFile }) { "Recording storage is unavailable" }
+        require(available(c).any { target ->
+            val root=target.folder.canonicalFile
+            root==file.parentFile || (file.parentFile?.parentFile==root && file.extension=="ts")
+        }) { "Recording storage is unavailable" }
         return file
     }
-    fun prepare(c: Context,target: Target): String {
+    fun prepare(c: Context,target: Target, testEpisode:Boolean=false): String {
         val uri=Uri.fromFile(target.folder).toString()
         val folder=directory(c,uri)
         check(folder.isDirectory || folder.mkdirs()) { "Cannot open this storage" }
         val probe=File.createTempFile(".greenstreem-write-",".tmp",folder)
         try { java.io.FileOutputStream(probe).use { it.write(0);it.fd.sync() } }
         finally { check(probe.delete()) { "Could not verify write access" } }
+        if(testEpisode) {
+            val show=RecordingNames.episode("GreenStreem test "+java.util.UUID.randomUUID(),"S01E05 - Test episode",0)
+            val subdir=RecordingLocalPaths.child(folder,show.folder)
+            check(subdir.mkdir()) { "Cannot create show folders" }
+            try {
+                val sample=RecordingLocalPaths.child(subdir,show.file)
+                check(sample.createNewFile())
+                try { java.io.FileOutputStream(sample).use { it.write(0);it.fd.sync() } }
+                finally { check(sample.delete()) }
+            } finally { check(subdir.delete()) }
+        }
         return uri
     }
     fun label(c: Context,uri: String)=runCatching {
