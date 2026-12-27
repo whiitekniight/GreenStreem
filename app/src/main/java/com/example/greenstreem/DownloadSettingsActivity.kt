@@ -94,6 +94,8 @@ class DownloadSettingsActivity : AppCompatActivity() {
         }
         recycler.adapter = adapter
         refreshRows()
+        if (!BuildConfig.PLAY_STORE_BUILD && savedInstanceState == null &&
+            intent.getBooleanExtra("recording_network_setup", false)) showSmbDialog()
     }
 
     override fun onResume() {
@@ -225,11 +227,7 @@ class DownloadSettingsActivity : AppCompatActivity() {
                     Toast.makeText(this, "Enter a server IP or name", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                prefs.edit()
-                    .putString(DownloadPrefs.KEY_SMB_SERVER, cleanServer)
-                    .putString(DownloadPrefs.KEY_SMB_USERNAME, cleanUsername)
-                    .putString(DownloadPrefs.KEY_SMB_PASSWORD, cleanPassword)
-                    .apply()
+                // Commit credentials together with the folder only after the user selects it.
                 browseSmb(cleanServer, cleanUsername, cleanPassword, null, "")
             }
             .setNegativeButton("Cancel", null)

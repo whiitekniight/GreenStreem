@@ -1057,40 +1057,87 @@ class MainActivity : FragmentActivity() {
     private fun showRecordingOptions(channel: Channel, listing: XtreamEpgListing?) {
         if(BuildConfig.PLAY_STORE_BUILD || !ProEntitlement.isProUnlocked(this)) { showChannelOptions(channel); return }
         lifecycleScope.launch {
-            val remote=if(PcRecorder.enabled(this@MainActivity)) runCatching { PcRecorder.jobs(this@MainActivity).getJSONArray("jobs") }.getOrNull() else null
-            val now=System.currentTimeMillis()
-            val local=RecordingSchedule.jobs(this@MainActivity).filter { it.channel==channel.name && it.state in listOf("Scheduled","Recording") &&
-                (it.state=="Recording" || listing!=null && it.start<listing.stopTimestamp*1000 && it.end>listing.startTimestamp*1000) }
-            val remoteJobs=remote?.let { array -> (0 until array.length()).map { array.getJSONObject(it) }.filter {
-                it.optString("channel")==channel.name && it.optString("state") in listOf("Scheduled","Recording") &&
-                (it.optString("state")=="Recording" || listing!=null && it.optLong("start")<listing.stopTimestamp*1000 && it.optLong("end")>listing.startTimestamp*1000)
+            val activity = this@MainActivity
+            val server = PcRecorder.enabled(activity)
+            val remote = if (server) runCatching { PcRecorder.jobs(activity).getJSONArray("jobs") }.getOrNull() else null
+            if (isFinishing || isDestroyed) return@launch
+            val now = System.currentTimeMillis()
+            val program = listing?.takeIf { it.stopTimestamp > it.startTimestamp && it.stopTimestamp > 0 }
+            val upcoming = program != null && program.startTimestamp * 1000 > now
+            val ended = program != null && program.stopTimestamp * 1000 <= now
+            fun matches(name: String, state: String, start: Long, end: Long): Boolean {
+                if (name != channel.name || state !in listOf("Scheduled", "Recording")) return false
+                if (program == null) return state == "Recording"
+                return start < program.stopTimestamp * 1000 && end > program.startTimestamp * 1000
+            }
+            val local = RecordingSchedule.jobs(activity).filter {
+                matches(it.channel, it.state, it.guideStart, it.guideEnd)
+            }
+            val jobs = remote?.let { array -> (0 until array.length()).map { array.getJSONObject(it) }.filter {
+                matches(it.optString("channel"), it.optString("state"),
+                    it.optLong("guide_start").takeIf { t -> t > 0 } ?: it.optLong("start"),
+                    it.optLong("guide_end").takeIf { t -> t > 0 } ?: it.optLong("end"))
             } }.orEmpty()
-            val actions=mutableListOf("Record now", "Schedule recording")
-            if(local.isNotEmpty() || remoteJobs.isNotEmpty()) actions.add("Stop / cancel recording")
-            actions.addAll(listOf("Recordings", "Channel options"))
-            AlertDialog.Builder(this@MainActivity).setTitle(listing?.let { DataUtils.decodeBase64(it.title) } ?: channel.name)
-                .setItems(actions.toTypedArray()) { _, index -> when(actions[index]) {
-                    "Record now" -> recordingDialog(channel,listing,true)
-                    "Schedule recording" -> {
-                        if(listing==null) Toast.makeText(this@MainActivity,"Choose a program with guide times",Toast.LENGTH_LONG).show()
-                        else recordingDialog(channel,listing,false)
-                    }
-                    "Recordings" -> launchInternalActivity(Intent(this@MainActivity,RecordingsActivity::class.java))
-                    "Channel options" -> showChannelOptions(channel)
-                    else -> AlertDialog.Builder(this@MainActivity).setTitle("Stop / cancel recording?")
-                        .setMessage("Stops this channel's matching recording and its weekly repeats. Saved video is kept.")
-                        .setNegativeButton("Keep",null).setPositiveButton("Stop") { _,_ -> lifecycleScope.launch {
-                            runCatching {
-                                local.forEach { RecordingSchedule.cancel(this@MainActivity,it) }
-                                remoteJobs.forEach { PcRecorder.cancel(this@MainActivity,it.getString("id")) }
-                            }.onSuccess { refreshRecordingMarkers();Toast.makeText(this@MainActivity,"Recording stopped / cancelled",Toast.LENGTH_SHORT).show() }
-                                .onFailure { Toast.makeText(this@MainActivity,it.message,Toast.LENGTH_LONG).show() }
-                        } }.show()
-                } }.show()
+            val count = local.size + jobs.size
+            val active = local.any { it.state == "Recording" } || jobs.any { it.optString("state") == "Recording" }
+            val dest = RecordingLocalFolders.destination(activity)
+            val info = when {
+                active -> "Recording now"
+                count > 0 -> "Scheduled"
+                server && remote == null -> "Recorder unavailable"
+                dest == null -> "Choose recording storage"
+                else -> "Save to $dest"
+            }
+            fun library() = openRecordings()
+            val panel = GuideRecordingDialog(activity)
+            panel.program(channel, program, info, active)
+            panel.action("▶", if (upcoming || ended) "Watch live" else "Play") {
+                playChannel(channel, openInGuide = false)
+            }
+            if (count == 1) {
+                val action = if (active) "Stop recording" else "Cancel recording"
+                panel.action("■", action, danger = true) {
+                    AlertDialog.Builder(activity).setTitle("$action?")
+                        .setMessage("This also cancels repeats for this schedule. Saved video is kept.")
+                        .setNegativeButton("Keep", null).setPositiveButton(action) { _, _ ->
+                            lifecycleScope.launch {
+                                runCatching {
+                                    local.singleOrNull()?.let { RecordingSchedule.cancel(activity, it) }
+                                    jobs.singleOrNull()?.let { PcRecorder.cancel(activity, it.getString("id")) }
+                                }.onSuccess {
+                                    refreshRecordingMarkers()
+                                    Toast.makeText(activity, "Recording cancelled", Toast.LENGTH_SHORT).show()
+                                }.onFailure { Toast.makeText(activity, it.message, Toast.LENGTH_LONG).show() }
+                            }
+                        }.show()
+                }
+                if (!active) panel.action("⚙", "Settings") {
+                    recordingDialog(channel, program, false, localJob = local.singleOrNull(), remoteJob = jobs.singleOrNull())
+                }
+            } else if (count == 0 && !(server && remote == null)) {
+                if (program != null && !ended) panel.action("↻", "Repeat") {
+                    recordingDialog(channel, program, false, repeatSlot = true)
+                }
+                panel.action("●", if (program == null || ended) "Record live" else "Record") {
+                    recordingDialog(channel, program?.takeUnless { ended }, !upcoming)
+                }
+                if (upcoming || ended) panel.action("●", "Record now", more = true) {
+                    recordingDialog(channel, null, true)
+                }
+            }
+            panel.action("▤", "Recordings", more = true) { library() }
+            panel.action("⋯", "Channel options", more = true) { showChannelOptions(channel) }
+            panel.show()
         }
     }
 
-    private fun recordingDialog(channel: Channel, listing: XtreamEpgListing?, immediate: Boolean) {
+    private fun recordingDialog(channel: Channel, listing: XtreamEpgListing?, immediate: Boolean,
+        repeatSlot: Boolean = false, localJob: RecordingSchedule.Job? = null, remoteJob: org.json.JSONObject? = null) {
+        val editing = localJob != null || remoteJob != null
+        if (!editing && RecordingLocalFolders.destination(this) == null) {
+            openRecordings(chooseStorage = true)
+            return
+        }
         if(!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) {
             AlertDialog.Builder(this).setTitle("Allow scheduled recordings")
                 .setMessage("Enable Alarms & reminders, then return to this program. Your recording folder is already saved.")
@@ -1109,25 +1156,46 @@ class MainActivity : FragmentActivity() {
             else "Keep this device on and connected. Recording stops automatically at the end time. Android can limit long background recordings; use GreenStreem Server to record while this device is off."
         })
         val minutes=listOf(0,1,2,3,5,10,15,30)
-        fun padding(label: String): android.widget.Spinner {
+        fun padding(label: String, initial: Int): android.widget.Spinner {
             root.addView(TextView(this).apply { text=label;setPadding(0,16,0,4) })
             return android.widget.Spinner(this).also { spinner ->
                 spinner.adapter=android.widget.ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,minutes.map { "$it minutes" })
-                spinner.setSelection(3);root.addView(spinner)
+                spinner.setSelection(minutes.indexOf(initial).coerceAtLeast(0));root.addView(spinner)
             }
         }
-        val before=if(!immediate) padding("Start early") else null
-        val after=padding("Finish late")
+        val before=if(!immediate) padding("Start early", localJob?.padBefore ?: remoteJob?.optInt("pad_before") ?: 3) else null
+        val after=padding("Finish late", localJob?.padAfter ?: remoteJob?.optInt("pad_after") ?: 3)
         val repeatModes=listOf("One time","Every week","Weekdays (Mon–Fri)","Every day")
         root.addView(TextView(this).apply { text="Repeat";setPadding(0,16,0,4);visibility=if(immediate) View.GONE else View.VISIBLE })
         val repeat=android.widget.Spinner(this).apply {
             adapter=android.widget.ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,repeatModes)
             visibility=if(immediate) View.GONE else View.VISIBLE
+            val mode = localJob?.repeatMode ?: remoteJob?.optString("repeat_mode", if (remoteJob.optInt("weekly")==1) "weekly" else "once")
+            setSelection(if (repeatSlot) 1 else listOf("once","weekly","weekdays","daily").indexOf(mode).coerceAtLeast(0))
             root.addView(this)
         }
         root.addView(TextView(this).apply { text="Repeats use this channel and time slot, even if the guide title changes.";setPadding(0,8,0,8);visibility=if(immediate) View.GONE else View.VISIBLE })
         fun submit(test: Boolean) {
             val now=System.currentTimeMillis()
+            if (editing) {
+                val mode = listOf("once","weekly","weekdays","daily")[repeat.selectedItemPosition]
+                val early = minutes[before!!.selectedItemPosition]
+                val late = minutes[after.selectedItemPosition]
+                lifecycleScope.launch {
+                    runCatching {
+                        if (localJob != null) RecordingSchedule.edit(this@MainActivity, localJob, mode, early, late)
+                        else PcRecorder.edit(this@MainActivity, remoteJob!!.getString("id"), mode, early, late)
+                    }.onSuccess {
+                        refreshRecordingMarkers()
+                        Toast.makeText(this@MainActivity, "Schedule updated", Toast.LENGTH_SHORT).show()
+                    }.onFailure { Toast.makeText(this@MainActivity, it.message, Toast.LENGTH_LONG).show() }
+                }
+                return
+            }
+            if (!test && listing != null && listing.stopTimestamp * 1000 <= now) {
+                Toast.makeText(this, "This program has ended", Toast.LENGTH_SHORT).show()
+                return
+            }
             val start=if(test) now+10000L else if(immediate) now else (listing!!.startTimestamp*1000)-minutes[before!!.selectedItemPosition]*60000L
             val end=if(test) start+30000L else (listing?.stopTimestamp?.times(1000)?.takeIf { it>now } ?: (now+3600000L))+minutes[after.selectedItemPosition]*60000L
             val url=if(isM3uPlaylist()) channel.streamUrl else buildLiveStreamUrl(channel.id,LIVE_STREAM_FORMAT_TS)
@@ -1135,7 +1203,7 @@ class MainActivity : FragmentActivity() {
                 runCatching {
                     val mode=if(test || immediate) "once" else listOf("once","weekly","weekdays","daily")[repeat.selectedItemPosition]
                     val gs=if(!test && !immediate) listing!!.startTimestamp*1000 else start
-                    val ge=if(!test && !immediate) listing!!.stopTimestamp*1000 else end
+                    val ge=if(!test && listing != null) listing.stopTimestamp*1000 else end
                     if(PcRecorder.enabled(this@MainActivity)) PcRecorder.schedule(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
                     else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition])
                 }.onSuccess {
@@ -1144,10 +1212,10 @@ class MainActivity : FragmentActivity() {
                 }.onFailure { Toast.makeText(this@MainActivity,it.message ?: "Could not schedule recording",Toast.LENGTH_LONG).show() }
             }
         }
-        AlertDialog.Builder(this).setTitle(if(immediate) "Record $title now?" else "Schedule $title")
+        AlertDialog.Builder(this).setTitle(if(editing) "Recording settings" else if(immediate) "Record $title now?" else if(repeatSlot) "Repeat time slot" else "Schedule $title")
             .setView(android.widget.ScrollView(this).apply { addView(root) })
-            .setPositiveButton(if(immediate) "Record now" else "Schedule") { _,_ -> submit(false) }
-            .setNeutralButton("30-second test") { _,_ -> submit(true) }.setNegativeButton("Cancel",null).show()
+            .setPositiveButton(if(editing) "Save changes" else if(immediate) "Record now" else "Schedule") { _,_ -> submit(false) }
+            .apply { if(!editing) setNeutralButton("30-second test") { _,_ -> submit(true) } }.setNegativeButton("Cancel",null).show()
     }
 
     private val recordingMarkerHandler=Handler(Looper.getMainLooper())
@@ -2587,7 +2655,7 @@ class MainActivity : FragmentActivity() {
             findViewById<android.widget.TextView>(R.id.navRecordings).apply {
                 text = "Recordings"
                 visibility = View.VISIBLE
-                setOnClickListener { launchInternalActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) }
+                setOnClickListener { openRecordings() }
             }
         }
         if (BuildConfig.BRANDED_SERVER_LOCKED) {
@@ -2604,6 +2672,23 @@ class MainActivity : FragmentActivity() {
             launchInternalActivity(Intent(this, SettingsActivity::class.java))
         }
         findViewById<View>(R.id.navExit)?.setOnClickListener { finishAffinity() }
+    }
+
+    private val recordingsLauncher = if (BuildConfig.PLAY_STORE_BUILD) null else registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            if (currentMode == ContentMode.LIVE_TV) enterLiveGuideAtCurrentChannel()
+            else switchMode(ContentMode.LIVE_TV)
+        }
+    }
+
+    private fun openRecordings(chooseStorage: Boolean = false) {
+        if (BuildConfig.PLAY_STORE_BUILD) return
+        suppressExitOnUserLeaveHint = true
+        muteForInternalActivity()
+        postInternalActivityMutePasses()
+        recordingsLauncher?.launch(Intent(this, RecordingsActivity::class.java).putExtra("choose_storage", chooseStorage))
     }
 
     private fun launchInternalActivity(intent: Intent) {

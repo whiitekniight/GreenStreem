@@ -5,6 +5,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.*
+import android.view.View
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,16 +49,60 @@ class RecordingsActivity : AppCompatActivity() {
     private var listAdapter: android.widget.BaseAdapter?=null
     private var refreshJob: kotlinx.coroutines.Job?=null
     private var remoteStatus: TextView?=null
-    private var scheduleOnly=false
+    private enum class Tab(val title: String) { SAVED("Saved"), SCHEDULE("Scheduled"), ALL("All activity") }
+    private var tab = Tab.SAVED
+    private val tabs = mutableMapOf<Tab, TextView>()
+    private val narrow get() = resources.configuration.screenWidthDp < 600
+    private fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun panel(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = px(radius).toFloat()
+    }
+    private fun chip(label: String, selected: Boolean = false, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = if (narrow) 13f else 15f
+        gravity = android.view.Gravity.CENTER
+        setTextColor(Color.WHITE)
+        isFocusable = true
+        minimumHeight = px(44)
+        val pad = px(if (narrow) 8 else 16)
+        setPadding(pad, px(6), pad, px(6))
+        val active = panel(0xff26445a.toInt(), 24).apply {
+            AppearanceTheme.fade(this@RecordingsActivity)?.let {
+                orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                colors = intArrayOf(it.start,it.end)
+            }
+            setStroke(px(2),Color.WHITE)
+        }
+        val rest = panel(if (selected) 0xff35435a.toInt() else 0xff292e39.toInt(), 24)
+        if (selected) rest.setStroke(px(1), AppearanceTheme.accentColor(this@RecordingsActivity))
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed),active)
+            addState(intArrayOf(android.R.attr.state_focused),active)
+            addState(intArrayOf(),rest)
+        }
+        setOnClickListener { action() }
+    }
+    private fun Row.pending() = (local?.state ?: remote?.optString("state")) in listOf("Scheduled", "Recording")
+    private fun Row.saved() = !pending() && (local?.bytes ?: remote?.optLong("bytes") ?: 0L) > 0
+    private fun Row.startTime() = local?.start ?: remote!!.getLong("start")
+
     private fun refreshRows() {
         val list=recordingList ?: return
         val oldPosition=list.firstVisiblePosition
         val oldId=rows.getOrNull(oldPosition)?.id
         val offset=list.getChildAt(0)?.top ?: 0
         val focusedId=rows.getOrNull(list.selectedItemPosition)?.id
-        rows=(RecordingSchedule.jobs(this).map { Row(local=it) }+remoteJobs.map { Row(remote=it) })
-            .filter { !scheduleOnly || if(it.local!=null) it.local.state in listOf("Scheduled","Recording") && it.local.state!="Cancelled" else it.remote!!.let { j -> j.optString("state") in listOf("Scheduled","Recording") } }
-            .sortedByDescending { it.local?.start ?: it.remote!!.getLong("start") }
+        val all = RecordingSchedule.jobs(this).map { Row(local=it) } + remoteJobs.map { Row(remote=it) }
+        val saved = all.filter { it.saved() }
+        val scheduled = all.filter { it.pending() }
+        tabs[Tab.SAVED]?.text = "Saved (${saved.size})"
+        tabs[Tab.SCHEDULE]?.text = "Scheduled (${scheduled.size})"
+        rows = when (tab) {
+            Tab.SAVED -> saved.sortedByDescending { it.startTime() }
+            Tab.SCHEDULE -> scheduled.sortedBy { it.startTime() }
+            Tab.ALL -> all.sortedByDescending { it.startTime() }
+        }
         listAdapter?.notifyDataSetChanged()
         if(focusedId!=null && list.hasFocus()) list.setSelection(rows.indexOfFirst { it.id==focusedId }.coerceAtLeast(0))
         else list.setSelectionFromTop(rows.indexOfFirst { it.id==oldId }.takeIf { it>=0 } ?: oldPosition.coerceAtMost((rows.size-1).coerceAtLeast(0)),offset)
@@ -82,11 +130,13 @@ class RecordingsActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if(player!=null) { player?.release(); player=null; showJobs() }
                 else if(selectedRecordingIds.isNotEmpty()) { selectedRecordingIds.clear(); showJobs() }
-                else if(scheduleOnly) { scheduleOnly=false;showJobs() }
+                else if(tab != Tab.SAVED) { tab = Tab.SAVED; showJobs() }
                 else finish()
             }
         })
-        showJobs() }
+        showJobs()
+        if (state == null && intent.getBooleanExtra("choose_storage", false)) chooseRecordingStorage()
+    }
     override fun onResume() {
         super.onResume(); if(player==null) showJobs()
         refreshJob?.cancel()
@@ -101,58 +151,72 @@ class RecordingsActivity : AppCompatActivity() {
         val previousOffset=recordingList?.getChildAt(0)?.top ?: 0
         val jobs=RecordingSchedule.jobs(this).sortedByDescending { it.start }
         selectedRecordingIds.retainAll(jobs.filter { canDelete(it) }.map { it.id }.toSet())
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(16,4,16,4); setBackgroundColor(0xff101820.toInt()) }
-        val heading=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
-        heading.addView(ScreenBack.button(this).apply { tag="screen_back" })
-        heading.addView(TextView(this).apply { setPadding((12*resources.displayMetrics.density).toInt(),0,0,0);text=if(scheduleOnly) "Scheduled recordings" else if(selectedRecordingIds.isEmpty()) "Recordings" else "Recordings (${selectedRecordingIds.size} selected)"; textSize=20f; setTextColor(android.graphics.Color.WHITE) },LinearLayout.LayoutParams(0,-2,1f))
-        root.addView(heading)
-        val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
-        val tree=prefs.getString("recording_tree_uri", "").orEmpty()
-        root.addView(TextView(this).apply {
-            text=if(PcRecorder.enabled(this@RecordingsActivity)) "Schedules save on GreenStreem Server" else if(tree.isBlank()) "Saving to: Network folder" else if(RecordingLocalFolders.direct(tree)) "Saving to: ${RecordingLocalFolders.label(this@RecordingsActivity,tree)}" else "Saving to: Local / USB folder"
-            setTextColor(android.graphics.Color.LTGRAY); textSize=16f; setPadding(0,2,0,2); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
-        })
-        if(!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) root.addView(TextView(this).apply {
-            text="Scheduling needs permission for device recording - tap to enable Alarms & reminders. PC recordings do not need this permission."
-            textSize=15f; setTextColor(android.graphics.Color.WHITE); setPadding(16,12,16,12)
-            background=AppearanceTheme.buttonBackground(this@RecordingsActivity)
-            isFocusable=true; isClickable=true
-            setOnClickListener {
-                runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
-                    .onFailure { Toast.makeText(this@RecordingsActivity,"Enable Alarms & reminders in Android Settings",Toast.LENGTH_LONG).show() }
-            }
-        })
-        val upcomingCount=(jobs.count { it.state in listOf("Scheduled","Recording") }+remoteJobs.count { it.optString("state") in listOf("Scheduled","Recording") })
-        if(selectedRecordingIds.isEmpty()) root.addView(Button(this).apply {
-            text=if(scheduleOnly) "All recordings" else "Manage scheduled recordings ($upcomingCount)";isAllCaps=false;textSize=16f;setTextColor(android.graphics.Color.WHITE);backgroundTintList=null
-            background=AppearanceTheme.buttonBackground(this@RecordingsActivity);setOnClickListener { scheduleOnly=!scheduleOnly;showJobs() }
-        },LinearLayout.LayoutParams(-1,android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin=4;bottomMargin=4 })
-        val toolbar=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,0,0,2) }
-        fun button(label: String, action: ()->Unit) {
-            toolbar.addView(Button(this).apply {
-                text=label; isAllCaps=false; textSize=16f; setTextColor(android.graphics.Color.WHITE)
-                backgroundTintList=null; background=AppearanceTheme.buttonBackground(this@RecordingsActivity)
-                setOnClickListener { action() }
-            }, LinearLayout.LayoutParams(0,android.view.ViewGroup.LayoutParams.WRAP_CONTENT,1f).apply { rightMargin=(12*resources.displayMetrics.density).toInt() })
+        val destination = RecordingLocalFolders.destination(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = px(if (narrow) 10 else 22)
+            setPadding(pad, px(10), pad, px(8))
+            setBackgroundColor(0xff14161d.toInt())
         }
-        if(selectedRecordingIds.isNotEmpty()) {
-            button("Delete selected (${selectedRecordingIds.size})") { confirmDelete(jobs.filter { it.id in selectedRecordingIds }) }
-            button("Cancel selection") { selectedRecordingIds.clear(); showJobs() }
-        } else {
-        button("Options") {
-            val options=arrayOf("Recording storage","Shared recordings","GreenStreem Client","Help")
-            AlertDialog.Builder(this).setTitle("Recording options").setItems(options) { _, index ->
-                when(index) {
-                    0 -> chooseRecordingStorage()
-                    1 -> startActivity(Intent(this,SharedRecordingsActivity::class.java))
-                    2 -> startActivity(Intent(this,PcRecorderActivity::class.java))
-                    else -> AlertDialog.Builder(this).setTitle("Recording help").setMessage("Hold a program in the guide to record now or schedule it. Choose Recording storage for local, USB or network folders. A paired computer can record while this device is off; keep the computer running. Tap a saved recording to play or manage it, or hold device recordings to select several for deletion.").setPositiveButton("OK",null).show()
+        fun line() = LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            root.addView(this, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = px(9) })
+        }
+        fun LinearLayout.place(view: View, weight: Float = 0f) {
+            addView(view, LinearLayout.LayoutParams(if (weight > 0) 0 else -2,-2,weight).apply {
+                if (childCount > 0) marginStart = px(if (narrow) 5 else 10)
+            })
+        }
+        val heading = line()
+        heading.place(chip("‹  Back") { onBackPressedDispatcher.onBackPressed() })
+        heading.place(TextView(this).apply {
+            text = "Recordings"
+            setTypeface(null,android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            textSize = if(narrow) 20f else 24f
+        },1f)
+        val tools = if (narrow) line() else heading
+        val toolWeight = if (narrow) 1f else 0f
+        tools.place(chip("Storage") { chooseRecordingStorage() }, toolWeight)
+        tools.place(chip("Advanced") { advancedOptions() }, toolWeight)
+        val toolbar = line()
+        tabs.clear()
+        if (selectedRecordingIds.isEmpty()) {
+            Tab.values().forEach { item ->
+                val button = chip(item.title, tab == item) {
+                    if (tab != item) {
+                        tab = item
+                        recordingList = null
+                        showJobs()
+                    } else if (rows.isNotEmpty()) recordingList?.requestFocus()
                 }
-            }.show()
+                tabs[item] = button
+                toolbar.place(button, if (narrow) (if(item==Tab.SCHEDULE) 1.35f else 1f) else 0f)
+            }
+        } else {
+            toolbar.place(chip("Delete selected (${selectedRecordingIds.size})") {
+                confirmDelete(jobs.filter { it.id in selectedRecordingIds })
+            })
+            toolbar.place(chip("Clear selection") { selectedRecordingIds.clear(); showJobs() })
         }
-        button("Refresh") { lifecycleScope.launch { refreshRemote() };showJobs() }
+        val status = line()
+        val storage = TextView(this).apply {
+            text = destination?.let { "Saving to $it" } ?: "Choose storage before your first recording"
+            setTextColor(if (destination == null) 0xffffcc82.toInt() else 0xffc8d2df.toInt())
+            textSize = 14f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        root.addView(toolbar)
+        status.place(storage,1f)
+        status.place(chip(if (destination == null) "Choose storage" else "TV guide") {
+            if (destination == null) chooseRecordingStorage() else openGuide()
+        })
+        if (!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) {
+            root.addView(chip("Allow alarms to schedule recordings") {
+                runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
+                    .onFailure { Toast.makeText(this,"Enable Alarms & reminders in Android Settings",Toast.LENGTH_LONG).show() }
+            })
+        }
         val list=ListView(this)
         listAdapter=object: android.widget.BaseAdapter() {
             override fun getCount()=rows.size
@@ -168,24 +232,49 @@ class RecordingsActivity : AppCompatActivity() {
                 val mode=row.local?.repeatMode ?: row.remote!!.optString("repeat_mode","weekly")
                 val before=row.local?.padBefore ?: row.remote!!.optInt("pad_before")
                 val after=row.local?.padAfter ?: row.remote!!.optInt("pad_after")
-                val holder=LinearLayout(this@RecordingsActivity).apply { orientation=LinearLayout.VERTICAL;setPadding(16,12,16,12);background=android.graphics.drawable.GradientDrawable().apply { setColor(0xff202b35.toInt());cornerRadius=12*resources.displayMetrics.density } }
-                holder.addView(TextView(this@RecordingsActivity).apply { text=itemTitle;setTextColor(android.graphics.Color.WHITE);textSize=18f;setTypeface(null,android.graphics.Typeface.BOLD) })
-                holder.addView(TextView(this@RecordingsActivity).apply {
-                    val date=DateFormat.getDateTimeInstance(DateFormat.FULL,DateFormat.SHORT).format(Date(start))
-                    text="$channel · $date\n${if(repeating) repeatLabel(mode) else "One time"} · ${before}m early · ${after}m late\n$state · ${if(row.local!=null) "This device" else "GreenStreem Server"}"
-                    setTextColor(0xffc4d0dc.toInt());textSize=15f;setPadding(0,4,0,8)
-                })
-                if(scheduleOnly) {
-                    val controls=LinearLayout(this@RecordingsActivity).apply { orientation=LinearLayout.HORIZONTAL }
-                    fun control(label:String,action:()->Unit) { controls.addView(Button(this@RecordingsActivity).apply { text=label;isAllCaps=false;setTextColor(android.graphics.Color.WHITE);backgroundTintList=null;background=AppearanceTheme.buttonBackground(this@RecordingsActivity);setOnClickListener { action() } },LinearLayout.LayoutParams(0,-2,1f).apply { if(label=="Edit") rightMargin=(10*resources.displayMetrics.density).toInt() }) }
-                    control("Edit") { if(row.local!=null) editLocalSchedule(row.local) else editRemoteSchedule(row.remote!!) }
-                    control("Cancel") { confirmCancelSchedule(row) }
-                } else {
-                    holder.addView(TextView(this@RecordingsActivity).apply { text=row.local?.detail ?: row.remote!!.optString("detail");setTextColor(android.graphics.Color.LTGRAY);textSize=14f })
+                val holder = LinearLayout(this@RecordingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(px(16),px(11),px(16),px(11))
+                    val highlight = panel(0xff334158.toInt(),12).apply { setStroke(px(2), Color.WHITE) }
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_selected),highlight)
+                        addState(intArrayOf(android.R.attr.state_pressed),highlight)
+                        addState(intArrayOf(),panel(0xff212631.toInt(),12))
+                    }
                 }
+                val summary = LinearLayout(this@RecordingsActivity).apply { gravity=android.view.Gravity.CENTER_VERTICAL }
+                summary.place(TextView(this@RecordingsActivity).apply {
+                    text = (if (row.id in selectedRecordingIds) "✓  " else "") + itemTitle
+                    setTextColor(Color.WHITE)
+                    textSize=18f
+                    maxLines=2
+                    ellipsize=android.text.TextUtils.TruncateAt.END
+                    setTypeface(null,android.graphics.Typeface.BOLD)
+                },1f)
+                summary.place(TextView(this@RecordingsActivity).apply {
+                    text = when { state=="Recording" -> "● Recording"; state=="Scheduled" -> "Scheduled"
+                        state=="Failed" -> "Failed"; row.saved() -> "▶ Saved"; else -> state }
+                    setTextColor(when (state) {
+                        "Recording","Failed" -> 0xffff818a.toInt()
+                        "Scheduled" -> 0xff9ec8ff.toInt()
+                        else -> 0xff77e2bf.toInt()
+                    })
+                })
+                holder.addView(summary)
+                holder.addView(TextView(this@RecordingsActivity).apply {
+                    val date=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(start))
+                    text = "$channel  ·  $date" + (if (repeating) "  ·  ${repeatLabel(mode)}" else "") +
+                        (if (row.pending() && (before+after)>0) "  ·  ${before}m early / ${after}m late" else "") +
+                        (if (state=="Failed") "\n"+(row.local?.detail ?: row.remote?.optString("detail")).orEmpty() else "")
+                    setTextColor(0xffc4d0dc.toInt())
+                    textSize=14f
+                    setPadding(0,px(3),0,0)
+                })
                 return holder
             }
         }
+        list.divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        list.dividerHeight = px(6)
         list.adapter=listAdapter
         list.setOnItemClickListener { _,_,position,_ -> rows.getOrNull(position)?.let { row ->
             if(row.local!=null) { if(selectedRecordingIds.isNotEmpty()) toggleSelection(row.local) else showRecordingActions(row.local) }
@@ -198,43 +287,109 @@ class RecordingsActivity : AppCompatActivity() {
         }
         remoteStatus=TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY);setPadding(0,2,0,2); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
             text=if(PcRecorder.connected(this@RecordingsActivity)) "Loading GreenStreem Server..." else "" }
-        root.addView(remoteStatus)
-        val empty=TextView(this).apply {
-            text=if(scheduleOnly) "No upcoming recordings. Schedule a program from the TV guide to see it here." else "No recordings yet. Hold a program in the TV guide, then choose Schedule recording."
-            setTextColor(android.graphics.Color.LTGRAY); textSize=17f; setPadding(8,24,8,24)
+        if (PcRecorder.connected(this)) root.addView(remoteStatus)
+        val empty = ScrollView(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = AppearanceTheme.panel(this@RecordingsActivity,.25f,16)
+            setPadding(px(20),px(15),px(20),px(16))
         }
-        root.addView(empty)
+        empty.addView(card)
+        card.addView(TextView(this).apply {
+            text = when(tab) {
+                Tab.SAVED -> "No saved recordings yet"
+                Tab.SCHEDULE -> "Nothing scheduled"
+                Tab.ALL -> "No recording activity yet"
+            }
+            setTypeface(null,android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            textSize = 20f
+        })
+        card.addView(TextView(this).apply {
+            text = (if (destination == null) "Choose where to save, then open the TV guide." else "Open the TV guide.") +
+                " Hold OK on a show or press and hold on a touchscreen.\n" +
+                "Choose Record for one show or Repeat for the same time slot." +
+                (if (PcRecorder.enabled(this@RecordingsActivity)) "\nKeep your recording server on." else "\nKeep this device awake and connected while recording.")
+            setTextColor(0xffe0e6f3.toInt())
+            textSize = 15f
+            setLineSpacing(px(3).toFloat(),1f)
+            setPadding(0,px(6),0,px(10))
+        })
+        card.addView(chip(if(destination == null) "Open TV guide" else "How recording works") {
+            if (destination == null) openGuide() else recordingHelp()
+        })
+        root.addView(empty,LinearLayout.LayoutParams(-1,0,1f))
         list.emptyView=empty
         root.addView(list,LinearLayout.LayoutParams(-1,0,1f)); setContentView(root)
         recordingList=list
         refreshRows()
+        if (selectedRecordingIds.isEmpty()) tabs[tab]?.requestFocus() else list.requestFocus()
         lifecycleScope.launch { refreshRemote() }
         list.setSelectionFromTop(previousPosition.coerceAtMost((rows.size-1).coerceAtLeast(0)),previousOffset)
     }
-    private fun chooseRecordingStorage() {
-        val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
-        val tree=prefs.getString("recording_tree_uri", "").orEmpty()
-            val options=mutableListOf("Choose local / USB folder", "Use network folder", "Network folder settings")
-            val previousFolders=contentResolver.persistedUriPermissions.filter { it.isReadPermission && it.isWritePermission }.map { it.uri }
-            val savedFolders=previousFolders.map { uri -> "Use saved folder: " + runCatching {
-                val documentId=android.provider.DocumentsContract.getTreeDocumentId(uri)
-                val location=if(documentId.startsWith("primary:")) "Local" else "USB"
-                "$location / ${documentId.substringAfter(':').ifBlank { "Drive folder" }}"
-            }.getOrDefault("Local / USB folder") }
-            options.addAll(savedFolders)
-            if(!RecordingSchedule.alarmAllowed(this)) options.add("Allow scheduled recording alarms")
-            AlertDialog.Builder(this).setTitle("Recording storage").setItems(options.toTypedArray()) { _, index ->
-                when(options[index]) {
-                    "Choose local / USB folder" -> runCatching {
-                        folderPicker.launch(tree.takeIf { it.isNotBlank() && !RecordingLocalFolders.direct(it) }?.let(Uri::parse))
-                    }.onFailure { chooseBuiltInStorage() }
-                    "Use network folder" -> { prefs.edit().remove("recording_tree_uri").apply(); showJobs() }
-                    "Network folder settings" -> startActivity(Intent(this,DownloadSettingsActivity::class.java))
-                    "Allow scheduled recording alarms" -> startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))
-                    else -> { prefs.edit().putString("recording_tree_uri",previousFolders[index-3].toString()).apply(); showJobs() }
+    private fun openGuide() {
+        setResult(RESULT_OK)
+        finish()
+    }
+
+    private fun recordingHelp() {
+        AlertDialog.Builder(this).setTitle("How recording works")
+            .setMessage("Saved shows are ready to watch. Scheduled shows are waiting to start or recording now. All activity includes cancelled and failed recordings.\n\nHold OK on a show in the guide and choose Record. Repeat uses the same channel and time even when the show changes.\n\nDevice, USB and network recordings need this device awake. To record while it is off, pair an always-on computer under Advanced.")
+            .setPositiveButton("Got it",null).show()
+    }
+
+    private fun advancedOptions() {
+        AlertDialog.Builder(this).setTitle("Advanced")
+            .setItems(arrayOf("Record with a computer", "Shared recordings", "Refresh now", "How recording works")) { _, i ->
+                when(i) {
+                    0 -> startActivity(Intent(this,PcRecorderActivity::class.java))
+                    1 -> startActivity(Intent(this,SharedRecordingsActivity::class.java))
+                    2 -> lifecycleScope.launch { refreshRemote() }
+                    else -> recordingHelp()
                 }
             }.show()
+    }
+
+    private fun chooseRecordingStorage() {
+        if (PcRecorder.enabled(this)) {
+            startActivity(Intent(this,PcRecorderActivity::class.java))
+            return
         }
+        val prefs=getSharedPreferences(DownloadPrefs.PREFS_NAME,0)
+        val tree=prefs.getString("recording_tree_uri", "").orEmpty()
+        val choices = linkedMapOf<String, () -> Unit>()
+        choices["This device or USB drive"] = { chooseBuiltInStorage() }
+        if (!prefs.getString(DownloadPrefs.KEY_SMB_SERVER, null).isNullOrBlank() &&
+            !prefs.getString(DownloadPrefs.KEY_SMB_SHARE, null).isNullOrBlank()) {
+            choices["Use my network folder"] = {
+                prefs.edit().remove("recording_tree_uri").apply()
+                showJobs()
+            }
+        }
+        choices["Set up a network folder"] = {
+            AlertDialog.Builder(this).setTitle("Network folder")
+                .setMessage("Downloads and recordings share this network folder. Saving a new one changes it for both. If you currently record on this device or USB, return to Storage and choose Use my network folder to switch.")
+                .setPositiveButton("Continue") { _, _ ->
+                    startActivity(Intent(this,DownloadSettingsActivity::class.java).putExtra("recording_network_setup", true))
+                }.setNegativeButton("Cancel", null).show()
+        }
+        choices["Browse other folders"] = {
+            runCatching {
+                folderPicker.launch(tree.takeIf { it.isNotBlank() && !RecordingLocalFolders.direct(it) }?.let(Uri::parse))
+            }.onFailure { chooseBuiltInStorage() }
+        }
+        contentResolver.persistedUriPermissions.filter { it.isReadPermission && it.isWritePermission }.forEach { entry ->
+            val name = runCatching { android.provider.DocumentsContract.getTreeDocumentId(entry.uri) }.getOrNull()
+            if (name != null) choices["Use saved folder · $name"] = {
+                prefs.edit().putString("recording_tree_uri",entry.uri.toString()).apply()
+                showJobs()
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Where should recordings go?")
+            .setItems(choices.keys.toTypedArray()) { _, index -> choices.values.elementAt(index)() }
+            .setNegativeButton("Cancel",null).show()
+    }
+
     private fun remoteActions(job: org.json.JSONObject) {
         val active=job.getString("state") in listOf("Scheduled","Recording")
         val actions=mutableListOf<String>()
@@ -316,7 +471,7 @@ class RecordingsActivity : AppCompatActivity() {
             when(actions[index]) {
                 "Play recording" -> play(job)
                 "Edit schedule" -> editLocalSchedule(job)
-                "Cancel recording" -> { RecordingSchedule.cancel(this,job); showJobs() }
+                "Cancel recording" -> confirmCancelSchedule(Row(local=job))
                 "Delete recording" -> confirmDelete(listOf(job))
                 else -> AlertDialog.Builder(this).setMessage("${job.state}\n${job.bytes} bytes\n${if(job.treeUri.isNotBlank()) job.outputUri else "${job.server}/${job.share}/${job.folder}/${job.file}"}\n${job.detail}").setPositiveButton("OK",null).show()
             }
@@ -329,8 +484,10 @@ class RecordingsActivity : AppCompatActivity() {
     private fun repeatLabel(mode:String)=when(mode) { "weekly"->"Every week";"weekdays"->"Weekdays (Mon–Fri)";"daily"->"Every day";else->"One time" }
     private fun confirmCancelSchedule(row: Row) {
         val title=row.local?.title ?: row.remote!!.optString("title","Recording")
-        AlertDialog.Builder(this).setTitle("Cancel this schedule?").setMessage("$title will not record at the next scheduled time. Saved recordings are kept.")
-            .setNegativeButton("Keep schedule",null).setPositiveButton("Cancel schedule") { _,_ ->
+        val active = (row.local?.state ?: row.remote?.optString("state")) == "Recording"
+        AlertDialog.Builder(this).setTitle(if (active) "Stop recording?" else "Cancel this schedule?")
+            .setMessage(if (active) "Stop recording $title now and cancel any repeats?" else "$title will not record at the next scheduled time. Saved recordings are kept.")
+            .setNegativeButton(if (active) "Keep recording" else "Keep schedule",null).setPositiveButton(if (active) "Stop recording" else "Cancel schedule") { _,_ ->
                 lifecycleScope.launch { runCatching {
                     if(row.local!=null) RecordingSchedule.cancel(this@RecordingsActivity,row.local)
                     else PcRecorder.cancel(this@RecordingsActivity,row.remote!!.getString("id"))

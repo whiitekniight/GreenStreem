@@ -7,6 +7,18 @@ import java.io.File
 
 /** App-owned recording folders for TVs which have no Storage Access Framework picker. */
 internal object RecordingLocalFolders {
+    fun destination(c: Context): String? {
+        if (PcRecorder.enabled(c)) return "GreenStreem Server"
+        val prefs = c.getSharedPreferences(DownloadPrefs.PREFS_NAME, 0)
+        val tree = prefs.getString("recording_tree_uri", "").orEmpty()
+        if (tree.isNotBlank()) return if (direct(tree)) label(c, tree) else "Local / USB folder"
+        val server = prefs.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
+        val share = prefs.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
+        if (server.isBlank() || share.isBlank()) return null
+        return "Network folder · " + listOf(share, prefs.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty())
+            .filter { it.isNotBlank() }.joinToString("/")
+    }
+
     data class Target(val label: String,val folder: File,val removable: Boolean)
     fun available(c: Context): List<Target> {
         val external=runCatching { c.getExternalFilesDirs(null).toList() }.getOrDefault(emptyList()).filterNotNull().filter {
