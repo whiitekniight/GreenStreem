@@ -2902,7 +2902,8 @@ class MainActivity : FragmentActivity() {
         if (mode != ContentMode.LIVE_TV) {
             lastCategoryPosition = 0
         } else if (wasLibraryMode) {
-            resetLiveCategoriesToTopOnNextLoad = true
+            resetLiveCategoriesToTopOnNextLoad = currentChannel == null
+            returnToPlayingChannelOnNextGridOpen = currentChannel != null
             restorePlayingChannelFocusOnNextGuideOpen = false
             suppressPlayingIndicatorUpdatesUntilMs = 0L
             epgAdapter.suppressPlayingIndicatorUpdatesUntilMs = 0L
@@ -3185,7 +3186,7 @@ class MainActivity : FragmentActivity() {
                 val rows = buildPlaylistCategoryRows(if (requestedMode == ContentMode.LIVE_TV && playlistId.isEmpty()) RemoteGroups.categories(this@MainActivity, categories) else categories)
                 categoryAdapter.submitList(rows)
                 val restoreCategoryId = if (requestedMode == ContentMode.LIVE_TV) {
-                    resolveLiveCategoryId(currentChannel)
+                    getTargetLiveCategoryIdForReturn()
                         ?: getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getString("last_category_id", null)
                 } else {
                     null
@@ -3278,7 +3279,7 @@ class MainActivity : FragmentActivity() {
                         ensureLibraryCategoryBackfill(rawCategories, generation, requestedMode)
 
                         val restoreCategoryId = if (requestedMode == ContentMode.LIVE_TV) {
-                            resolveLiveCategoryId(currentChannel)
+                            getTargetLiveCategoryIdForReturn()
                                 ?: getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getString("last_category_id", null)
                                 ?: getLastCategoryIdForMode(requestedMode)
                         } else {
@@ -3350,7 +3351,7 @@ class MainActivity : FragmentActivity() {
 
     private fun liveCategoryForStartupEpg(rows: List<XtreamCategory>): XtreamCategory? {
         val preferred = rows.getOrNull(lastCategoryPosition)
-        if (preferred != null && !isPlaylistHeader(preferred) && !preferred.id.isVirtualLiveCategoryId()) {
+        if (preferred != null && preferred.isAutoSelectableStartupCategory(ContentMode.LIVE_TV)) {
             return preferred
         }
         return rows.firstOrNull { !isPlaylistHeader(it) && !it.id.isVirtualLiveCategoryId() }
@@ -3640,7 +3641,8 @@ class MainActivity : FragmentActivity() {
 
     private fun XtreamCategory.isAutoSelectableStartupCategory(mode: ContentMode): Boolean {
         if (isPlaylistHeader(this)) return false
-        return mode != ContentMode.LIVE_TV || !id.isVirtualLiveCategoryId()
+        return mode != ContentMode.LIVE_TV || !id.isVirtualLiveCategoryId() ||
+            (currentChannel != null && id == getTargetLiveCategoryIdForReturn())
     }
 
     private fun preloadAllStreams() {
@@ -4003,7 +4005,16 @@ class MainActivity : FragmentActivity() {
             epgAdapter.refreshPlayingIndicatorRows(currentChannel?.id)
             centerRecyclerPosition(rvContent, targetRow, dp(guideRowDp))
             if (currentState == UiState.EPG_GRID && currentLiveCategoryId == categoryId) {
-                rvContent.post { ensureLiveGuideFocus(targetRow) }
+                rvContent.post {
+                    if (generation != contentFetchGeneration || currentState != UiState.EPG_GRID ||
+                        currentMode != ContentMode.LIVE_TV) return@post
+                    if (restorePlayingChannelFocusOnNextGuideOpen && playingIdx >= 0) {
+                        restorePlayingChannelFocusOnNextGuideOpen = false
+                        focusEpgRowAt(playingIdx)
+                    } else {
+                        ensureLiveGuideFocus(targetRow)
+                    }
+                }
             }
             prefetchAdjacentLiveGroups(categoryId)
             refreshRecentChannelsRow()
@@ -4553,7 +4564,16 @@ class MainActivity : FragmentActivity() {
             epgAdapter.refreshPlayingIndicatorRows(currentChannel?.id)
             centerRecyclerPosition(rvContent, targetRow, dp(guideRowDp))
             if (currentState == UiState.EPG_GRID && currentLiveCategoryId == categoryId) {
-                rvContent.post { ensureLiveGuideFocus(targetRow) }
+                rvContent.post {
+                    if (generation != contentFetchGeneration || currentState != UiState.EPG_GRID ||
+                        currentMode != ContentMode.LIVE_TV) return@post
+                    if (restorePlayingChannelFocusOnNextGuideOpen && playingIdx >= 0) {
+                        restorePlayingChannelFocusOnNextGuideOpen = false
+                        focusEpgRowAt(playingIdx)
+                    } else {
+                        ensureLiveGuideFocus(targetRow)
+                    }
+                }
             }
             enqueueInitialEpgForChannels(sortedChannels)
             refreshRecentChannelsRow()
@@ -6172,6 +6192,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun updateUiState(newState: UiState) {
+        if (newState != UiState.EPG_GRID) restorePlayingChannelFocusOnNextGuideOpen = false
         ++epgFocusRequestToken
         pendingEpgFocusPosition = null
         if (::epgScrollSync.isInitialized) epgScrollSync.releaseHorizontalPosition()
@@ -6224,15 +6245,15 @@ class MainActivity : FragmentActivity() {
                     if (currentMode == ContentMode.LIVE_TV) {
                         val restorePlayingChannel = restorePlayingChannelFocusOnNextGuideOpen ||
                             previousState == UiState.FULL_SCREEN
-                        restorePlayingChannelFocusOnNextGuideOpen = false
                         val playingRow = currentChannel?.id?.let { epgAdapter.getPositionForChannelId(it) }
                             ?: RecyclerView.NO_POSITION
-                        val targetPos = if (restorePlayingChannel && playingRow != RecyclerView.NO_POSITION) {
-                            playingRow
+                        if (currentState != UiState.EPG_GRID) return@postDelayed
+                        if (restorePlayingChannel && playingRow != RecyclerView.NO_POSITION) {
+                            restorePlayingChannelFocusOnNextGuideOpen = false
+                            focusEpgRowAt(playingRow)
                         } else {
-                            resolveFocusedEpgRowPosition()
+                            ensureLiveGuideFocus()
                         }
-                        ensureLiveGuideFocus(targetPos)
                         currentChannel?.let { channel ->
                             updateFocusInfo(
                                 channel,
@@ -6556,8 +6577,13 @@ class MainActivity : FragmentActivity() {
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (currentState == UiState.NAV_RAIL) {
-                    preserveCategoryFocusOnNextCategories = true
-                    returnToPlayingChannelOnNextGridOpen = false
+                    val enteringTv = currentFocus?.id == R.id.navTv
+                    if (enteringTv && currentMode != ContentMode.LIVE_TV) {
+                        switchMode(ContentMode.LIVE_TV)
+                        return true
+                    }
+                    returnToPlayingChannelOnNextGridOpen = enteringTv && currentChannel != null
+                    preserveCategoryFocusOnNextCategories = !returnToPlayingChannelOnNextGridOpen
                     suppressCategoriesToGridUntilMs = System.currentTimeMillis() + 350L
                     updateUiState(UiState.CATEGORIES)
                     return true
@@ -6904,6 +6930,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun moveEpgFocus(isDown: Boolean): Boolean {
+        restorePlayingChannelFocusOnNextGuideOpen = false
         val itemCount = epgAdapter.itemCount
         if (itemCount == 0) return false
 
@@ -7909,9 +7936,7 @@ class MainActivity : FragmentActivity() {
         val selectedCategoryId = categoryAdapter.getItemAt(lastCategoryPosition)?.id ?: return
         if (selectedCategoryId != currentLiveCategoryId) return
 
-        val playingIdInSelectedGroup = currentChannel
-            ?.takeIf { resolveLiveCategoryId(it) == selectedCategoryId }
-            ?.id
+        val playingIdInSelectedGroup = currentChannel?.id
         val playingRow = playingIdInSelectedGroup?.let { id ->
             currentLiveChannels.indexOfFirst { it.id == id }
         } ?: -1

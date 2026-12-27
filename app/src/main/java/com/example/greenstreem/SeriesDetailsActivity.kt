@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -191,7 +192,8 @@ class SeriesDetailsActivity : AppCompatActivity() {
         val returning = returnKey?.let { key ->
             seasonRows.firstOrNull { season -> key.startsWith("series_${seriesId}_s${season.key}_ep") }
         }
-        val selected = returning ?: seasonRows.firstOrNull { it.key == currentSeason?.key } ?: seasonRows.first()
+        val selected = returning ?: seasonRows.firstOrNull { it.key == currentSeason?.key } ?: seasonRows.firstOrNull { it.number == 1 }
+            ?: seasonRows.first()
         val focusedIndex = rvEpisodes.focusedChild?.let { rvEpisodes.getChildAdapterPosition(it) } ?: -1
         val selectedEpisodes = episodesForSeason(selected)
         val resumeIndex = if (returning == null) -1 else
@@ -199,7 +201,6 @@ class SeriesDetailsActivity : AppCompatActivity() {
         val episodeIndex = when {
             resumeIndex >= 0 -> resumeIndex
             focusedIndex in selectedEpisodes.indices -> focusedIndex
-            initial && selectedEpisodes.isNotEmpty() -> 0
             else -> -1
         }
         if (resumeIndex >= 0) {
@@ -217,11 +218,11 @@ class SeriesDetailsActivity : AppCompatActivity() {
                 }
             }
         } else if (initial || seasonFocus >= 0) {
-            val target = seasonFocus.coerceIn(seasonRows.indices)
+            val target = if (initial) seasonRows.indexOf(selected) else seasonFocus.coerceIn(seasonRows.indices)
             rvSeasons.scrollToPosition(target)
             rvSeasons.doOnNextLayout {
                 rvSeasons.post {
-                    if (!rvSeasons.isInTouchMode && !rvEpisodes.hasFocus())
+                    if (!rvSeasons.isInTouchMode && (initial || !rvEpisodes.hasFocus()))
                         rvSeasons.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
                     listButton.isFocusable = true
                 }
@@ -530,6 +531,29 @@ class SeriesDetailsActivity : AppCompatActivity() {
         return null
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // The full-width episode row otherwise sends Up to the nearest season by geometry.
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+            ::rvEpisodes.isInitialized && rvEpisodes.focusedChild?.let {
+                rvEpisodes.getChildAdapterPosition(it)
+            } == 0) {
+            val season = currentSeason
+            val index = (rvSeasons.adapter as? SeasonAdapter)?.positionOf(season?.key) ?: -1
+            if (index >= 0) {
+                val button = rvSeasons.findViewHolderForAdapterPosition(index)?.itemView
+                if (button != null) return button.requestFocus()
+                rvSeasons.doOnNextLayout {
+                    if (currentSeason == season && rvEpisodes.hasFocus()) {
+                        rvSeasons.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
+                    }
+                }
+                rvSeasons.scrollToPosition(index)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun displayEpisodes(season: SeasonRow) {
         currentSeason = season
         val seasonKey = season.key
@@ -714,6 +738,8 @@ class SeriesDetailsActivity : AppCompatActivity() {
             }
             return VH(v)
         }
+        fun positionOf(key: String?) = items.indexOfFirst { it.key == key }
+
         override fun onBindViewHolder(holder: VH, position: Int) {
             val s = items[position]
             holder.tv.text = s.label
