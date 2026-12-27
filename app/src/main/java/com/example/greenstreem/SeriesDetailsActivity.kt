@@ -61,6 +61,8 @@ class SeriesDetailsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_series_details)
 
         ivCover = findViewById(R.id.ivSeriesCover)
+        ivCover.background = AppearanceTheme.buttonBackground(this)
+        findViewById<TextView>(R.id.tvSeasonsLabel).setTextColor(AppearanceTheme.accentColor(this))
         tvName = findViewById(R.id.tvSeriesName)
         tvPlot = findViewById(R.id.tvSeriesPlot)
         tvStatus = findViewById(R.id.tvSeriesStatus)
@@ -163,7 +165,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
         val retry = message.contains("retry", ignoreCase = true)
         tvStatus.isFocusable = retry
         tvStatus.isClickable = retry
-        tvStatus.setBackgroundResource(if (retry) R.drawable.selector_button_bg else 0)
+        tvStatus.background = if (retry) AppearanceTheme.buttonBackground(this) else null
     }
 
     private fun hideSeriesStatus() {
@@ -634,6 +636,7 @@ class SeriesDetailsActivity : AppCompatActivity() {
                     (18 * context.resources.displayMetrics.density).toInt(),
                     0
                 )
+                background = AppearanceTheme.buttonBackground(context)
                 textSize = 17f
             }
             return VH(v)
@@ -643,7 +646,6 @@ class SeriesDetailsActivity : AppCompatActivity() {
             holder.tv.text = s.label
             holder.tv.setTextColor(Color.WHITE)
             holder.itemView.isFocusable = true
-            holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
             holder.itemView.setOnClickListener { onClick(s) }
         }
         override fun getItemCount() = items.size
@@ -659,6 +661,9 @@ class SeriesDetailsActivity : AppCompatActivity() {
         }
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(android.R.layout.simple_list_item_1, parent, false)
+            v.background = AppearanceTheme.buttonBackground(parent.context)
+            (v.layoutParams as RecyclerView.LayoutParams).bottomMargin =
+                (4 * parent.resources.displayMetrics.density).toInt()
             return VH(v)
         }
         override fun onBindViewHolder(holder: VH, position: Int) {
@@ -667,7 +672,6 @@ class SeriesDetailsActivity : AppCompatActivity() {
             holder.tv.text = "$marker E${e.episodeNum}: ${e.title}"
             holder.tv.setTextColor(android.graphics.Color.WHITE)
             holder.itemView.isFocusable = true
-            holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
             holder.itemView.setOnClickListener { onClick(e, position) }
         }
         override fun getItemCount() = items.size
