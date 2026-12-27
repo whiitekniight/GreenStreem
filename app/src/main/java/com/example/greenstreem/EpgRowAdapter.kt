@@ -22,6 +22,9 @@ data class RecordingMarker(val channel: String,val start: Long,val end: Long,val
 class EpgRowAdapter(
     private val pxPerMinute: Int,
     private val sync: ScrollSync,
+    private val tvGuide: Boolean,
+    private val channelWidth: Int,
+    private val rowHeight: Int,
     private val onProgramFocus: (Channel, XtreamEpgListing?) -> Unit,
     private val onProgramClick: (Channel, XtreamEpgListing?) -> Unit,
     private val onProgramLongClick: (Channel, XtreamEpgListing?) -> Unit,
@@ -199,7 +202,23 @@ class EpgRowAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_epg_row, parent, false)
-        return VH(v)
+        val holder = VH(v)
+        if (tvGuide) {
+            v.layoutParams.height = rowHeight
+            v.setBackgroundColor(0xff091220.toInt())
+            holder.channelInfo.layoutParams.width = channelWidth
+            holder.tvName.apply {
+                maxLines = 2
+                includeFontPadding = false
+                typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            }
+            holder.tvNumber.apply {
+                minWidth = context.dp(29)
+                textSize = 11f
+                setTextColor(0xff98b8de.toInt())
+            }
+        }
+        return holder
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
@@ -336,11 +355,15 @@ class EpgRowAdapter(
     private fun applyChannelFocusStyle(holder: VH, focused: Boolean) {
         val accent = AppearanceTheme.accentColor(holder.itemView.context)
         holder.tvName.setTextColor(Color.WHITE)
-        holder.tvName.ellipsize = if (focused) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+        holder.tvName.ellipsize = if (focused && !tvGuide) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
         holder.tvName.marqueeRepeatLimit = if (focused) -1 else 0
         holder.tvName.isSelected = focused
         holder.itemView.isSelected = focused
-        holder.channelInfo.background = null
+        if (tvGuide) {
+            val base = 0xff122137.toInt()
+            holder.channelInfo.setBackgroundColor(if (focused)
+                androidx.core.graphics.ColorUtils.blendARGB(base, accent, 0.24f) else base)
+        } else holder.channelInfo.background = null
 
         val pad = if (focused) holder.itemView.context.dp(2) else 0
         holder.ivLogo.setPadding(pad, pad, pad, pad)
@@ -488,7 +511,23 @@ class EpgRowAdapter(
 
     private fun bindRecordingMarker(view: View,tvTitle: TextView,title: String,channel: Channel,listing: XtreamEpgListing?) {
         val marker=listing?.let { program -> recordingMarkers.firstOrNull { it.channel==channel.name && it.start<program.stopTimestamp*1000 && it.end>program.startTimestamp*1000 } }
-        tvTitle.text = if(marker==null) title else android.text.SpannableString("\u25cf $title").apply {
+        // A clipped half-hour show may still have a short name that fits.
+        val width = view.layoutParams.width
+        val label = when {
+            !tvGuide || width >= view.context.dp(65) -> title
+            width < view.context.dp(24) || listing == null -> "\u2022"
+            else -> {
+                val markerWidth = if (marker == null) 0f else tvTitle.paint.measureText("\u25cf ")
+                val available = width - view.paddingLeft - view.paddingRight - markerWidth
+                val minutes = ((listing.stopTimestamp - listing.startTimestamp) / 60).coerceAtLeast(1)
+                when {
+                    tvTitle.paint.measureText(title) <= available -> title
+                    tvTitle.paint.measureText("${minutes}m") <= available -> "${minutes}m"
+                    else -> "\u2022"
+                }
+            }
+        }
+        tvTitle.text = if(marker==null) label else android.text.SpannableString("\u25cf $label").apply {
             setSpan(android.text.style.ForegroundColorSpan(Color.rgb(255,76,76)),0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         view.contentDescription=title + if(marker==null) "" else if(marker.active) ", recording" else ", recording scheduled"
@@ -507,14 +546,24 @@ class EpgRowAdapter(
         view.tag=title to listing
         view.setTag(R.id.ivNowPlayingIndicator, channel.id)
         applyProgramFocusStyle(view, view.isFocused)
-        bindRecordingMarker(view,tvTitle,title,channel,listing)
-        tvTitle.setTextColor(Color.WHITE)
-        tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL)
+        if (!tvGuide) {
+            tvTitle.setTextColor(Color.WHITE)
+            tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL)
+        }
 
         val width = ((durationSec / 60f) * pxPerMinute).toInt().coerceAtLeast(1)
         if (view.layoutParams.width != width) {
             view.layoutParams = LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT)
         }
+        if (tvGuide) {
+            tvTitle.includeFontPadding = false
+            tvTitle.maxLines = 2
+            tvTitle.textSize = if (width < view.context.dp(90)) 12f else 14f
+            tvTitle.gravity = if (width < view.context.dp(65)) android.view.Gravity.CENTER
+                else android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+            applyCardPadding(tvTitle)
+        }
+        bindRecordingMarker(view,tvTitle,title,channel,listing)
         // Keep clipped timeline slivers visible, but do not make the remote stop
         // on a card too narrow to identify or select reliably.
         view.isFocusable = width >= view.context.dp(24)
@@ -553,8 +602,47 @@ class EpgRowAdapter(
         if (view.parent == null) container.addView(view)
     }
 
+    private fun applyCardPadding(view: View) {
+        val width = view.layoutParams.width
+        val pad = view.context.dp(when {
+            width < view.context.dp(36) -> 2
+            width < view.context.dp(65) -> 4
+            width < view.context.dp(90) -> 5
+            else -> 10
+        })
+        view.setPadding(pad, 0, pad, 0)
+    }
+
     private fun applyProgramFocusStyle(view: View, focused: Boolean) {
         view.isSelected = focused
+        if (tvGuide) {
+            val context = view.context
+            val listing = (view.tag as? Pair<*, *>)?.second as? XtreamEpgListing
+            val now = System.currentTimeMillis() / 1000
+            val live = listing != null && now >= listing.startTimestamp && now < listing.stopTimestamp
+            val accent = AppearanceTheme.accentColor(context)
+            val color = when {
+                focused -> androidx.core.graphics.ColorUtils.blendARGB(0xff122040.toInt(), accent, 0.35f)
+                live -> 0xff203955.toInt()
+                listing == null -> 0xff101a29.toInt()
+                else -> 0xff162338.toInt()
+            }
+            val card = if (focused && AppearanceTheme.fade(context) != null)
+                AppearanceTheme.panel(context, 0.78f, 5)
+            else GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = context.dp(5).toFloat()
+            }
+            if (focused) card.setStroke(context.dp(2), Color.WHITE)
+            view.background = android.graphics.drawable.InsetDrawable(card, context.dp(1))
+            applyCardPadding(view)
+            (view as TextView).setTextColor(when {
+                focused || live -> Color.WHITE
+                listing == null -> 0xff91a5be.toInt()
+                else -> 0xffd8e4f6.toInt()
+            })
+            return
+        }
         if (!focused) {
             view.background = AppearanceTheme.epgProgramBackground(view.context)
             return

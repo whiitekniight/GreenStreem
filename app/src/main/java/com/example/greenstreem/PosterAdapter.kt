@@ -15,6 +15,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 
 class PosterAdapter(
+    private val tvMode: () -> Boolean,
     private val onClick: (Any, Int) -> Unit,
     private val onFocus: (Any, Int) -> Unit,
     private val onLongClick: (Any) -> Unit,
@@ -38,9 +39,54 @@ class PosterAdapter(
         .dontTransform()
         .dontAnimate()
 
-    class VH(v: View, val phoneGrid: Boolean) : RecyclerView.ViewHolder(v) {
+    class VH(v: View, val phoneGrid: Boolean, val tv: Boolean) : RecyclerView.ViewHolder(v) {
         val ivPoster: ImageView = v.findViewById(R.id.ivPoster)
         val tvTitle: TextView = v.findViewById(R.id.tvPosterTitle)
+        private var ticker: android.animation.ValueAnimator? = null
+        private val startTitle = Runnable {
+            if (!itemView.hasFocus() || !itemView.isAttachedToWindow) return@Runnable
+            val line = tvTitle.layout ?: return@Runnable
+            if (line.lineCount == 0) return@Runnable
+            val visible = tvTitle.width - tvTitle.paddingLeft - tvTitle.paddingRight
+            val overflow = kotlin.math.ceil(line.getLineWidth(0)).toInt() - visible
+            if (visible <= 0 || overflow <= 0) return@Runnable
+            val density = tvTitle.resources.displayMetrics.density
+            // Centered single-line TextViews lay out against a wide virtual canvas.
+            val left = line.getLineLeft(0).toInt()
+            val startX = if (line.getParagraphDirection(0) < 0) left + overflow else left
+            val end = startX + overflow * line.getParagraphDirection(0)
+            ticker = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                val travel = (overflow * 1000f / (density * 28f)).toLong().coerceAtLeast(800L)
+                duration = 2 * (travel + 950L)
+                interpolator = android.view.animation.LinearInterpolator()
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                addUpdateListener {
+                    val elapsed = it.animatedFraction * duration
+                    val fraction = minOf(elapsed, duration - elapsed - 950f).coerceIn(0f, travel.toFloat()) / travel
+                    tvTitle.scrollTo(startX + ((end - startX) * fraction).toInt(), 0)
+                }
+                start()
+            }
+        }
+
+        fun scrollTitle(active: Boolean) {
+            if (!tv) return
+            tvTitle.removeCallbacks(startTitle)
+            ticker?.cancel()
+            ticker = null
+            tvTitle.layout?.takeIf { it.lineCount > 0 }?.let { line ->
+                val visible = tvTitle.width - tvTitle.paddingLeft - tvTitle.paddingRight
+                val extra = line.getLineWidth(0) - visible
+                val left = line.getLineLeft(0)
+                val origin = when {
+                    extra <= 0 -> left + extra / 2f
+                    line.getParagraphDirection(0) < 0 -> left + extra
+                    else -> left
+                }
+                tvTitle.scrollTo(origin.toInt(), 0)
+            }
+            if (active) tvTitle.postDelayed(startTitle, 650L)
+        }
     }
 
     fun submitList(newItems: List<Any>) {
@@ -74,7 +120,9 @@ class PosterAdapter(
         if (!gridLayout) {
             v.layoutParams.width = (124 * parent.resources.displayMetrics.density).toInt()
         }
-        return VH(v, touchDevice && gridLayout)
+        val tv = tvMode()
+        if (tv && gridLayout) v.layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+        return VH(v, touchDevice && gridLayout, tv)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
@@ -126,12 +174,17 @@ class PosterAdapter(
         holder.tvTitle.apply {
             text = title
             isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.MARQUEE
+            ellipsize = if (holder.tv) null else TextUtils.TruncateAt.MARQUEE
+            if (holder.tv) {
+                gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.CENTER_HORIZONTAL
+                setBackgroundColor(android.graphics.Color.BLACK)
+            }
             marqueeRepeatLimit = -1
             setHorizontallyScrolling(true)
             if (touchDevice) textSize = 10f
             isSelected = touchDevice || holder.itemView.hasFocus()
         }
+        holder.scrollTitle(holder.itemView.hasFocus())
         holder.ivPoster.scaleType =
             if (touchDevice) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         Glide.with(holder.itemView.context)
@@ -161,6 +214,7 @@ class PosterAdapter(
             }
         }
         holder.itemView.setOnFocusChangeListener { _, hasFocus ->
+            holder.scrollTitle(hasFocus)
             if (hasFocus) {
                 holder.tvTitle.isSelected = true
                 holder.itemView.alpha = 1f
@@ -183,7 +237,13 @@ class PosterAdapter(
         }
     }
 
+    override fun onViewDetachedFromWindow(holder: VH) {
+        holder.scrollTitle(false)
+        super.onViewDetachedFromWindow(holder)
+    }
+
     override fun onViewRecycled(holder: VH) {
+        holder.scrollTitle(false)
         Glide.with(holder.itemView).clear(holder.ivPoster)
         holder.ivPoster.setImageDrawable(null)
         holder.tvTitle.text = ""

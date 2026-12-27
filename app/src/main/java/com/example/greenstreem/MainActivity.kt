@@ -444,6 +444,8 @@ class MainActivity : FragmentActivity() {
     // Keep the on-screen guide close to HDHomeRun's scale: about 90 minutes
     // of programming is visible to the right of the channel column.
     private val epgPxPerMinute = 14
+    private val guideChannelWidth get() = dp(if (isTvUiMode()) 248 else 220)
+    private val guideRowDp get() = if (isTvUiMode()) 40 else 34
     private var suppressPlayingIndicatorUpdatesUntilMs = 0L
     private var visibilityEditOriginalState: UiState = UiState.EPG_GRID
     private var visibilityEditChannels: List<Channel> = emptyList()
@@ -554,6 +556,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var epgAdapter: EpgRowAdapter
     private lateinit var recentChannelAdapter: RecentChannelAdapter
     private val posterAdapter = PosterAdapter(
+        tvMode = { isTvUiMode() },
         onClick = { item, position -> handleVodClick(item, position) },
         onFocus = { item, position -> 
             lastGridPosition = position
@@ -651,6 +654,14 @@ class MainActivity : FragmentActivity() {
         guideHeader = findViewById(R.id.guideHeader) ?: return
         tvGuideClock = findViewById(R.id.tvGuideClock) ?: return
         nowTimeLine = findViewById(R.id.nowTimeLine) ?: return
+        if (isTvUiMode()) {
+            tvGuideClock.layoutParams.width = guideChannelWidth
+            tvGuideClock.setBackgroundColor(0xff192940.toInt())
+            hsvTimeRuler.setBackgroundColor(0xff101c30.toInt())
+            hsvTimeRuler.layoutParams = (hsvTimeRuler.layoutParams as FrameLayout.LayoutParams).apply {
+                marginStart = guideChannelWidth
+            }
+        }
         tvProgramTitleLarge = findViewById(R.id.tvProgramTitleLarge) ?: return
         tvProgramDescription = findViewById(R.id.tvProgramDescription) ?: return
         tvProgramDescription.movementMethod = ScrollingMovementMethod()
@@ -687,7 +698,7 @@ class MainActivity : FragmentActivity() {
             updateNowTimeLinePosition(x)
         }
 
-        epgAdapter = EpgRowAdapter(epgPxPerMinute, epgScrollSync,
+        epgAdapter = EpgRowAdapter(epgPxPerMinute, epgScrollSync, isTvUiMode(), guideChannelWidth, dp(guideRowDp),
             onProgramFocus = { channel, listing ->
                 val now = System.currentTimeMillis()
                 val pos = epgAdapter.getPositionForChannelId(channel.id)
@@ -933,7 +944,8 @@ class MainActivity : FragmentActivity() {
             val sdfDate = SimpleDateFormat("MMM dd", Locale.getDefault())
             val startDate = Date(effectiveListing.startTimestamp * 1000)
             val stopDate = Date(effectiveListing.stopTimestamp * 1000)
-            tvProgramTimeRange.text = "${sdfDate.format(startDate)}, ${sdfTime.format(startDate)} - ${sdfTime.format(stopDate)}"
+            val range = "${sdfDate.format(startDate)}, ${sdfTime.format(startDate)} - ${sdfTime.format(stopDate)}"
+            tvProgramTimeRange.text = if (isTvUiMode()) "$range   \u2022   ${ChannelNameFormatter.format(this, channel.name)}" else range
             tvProgramDuration.text = "${(effectiveListing.stopTimestamp - effectiveListing.startTimestamp) / 60} min"
             val now = System.currentTimeMillis() / 1000
             if (now in effectiveListing.startTimestamp..effectiveListing.stopTimestamp) {
@@ -998,7 +1010,7 @@ class MainActivity : FragmentActivity() {
         if (::nowTimeLine.isInitialized) {
             val accent = AppearanceTheme.accentColor(this)
             nowTimeLine.setBackgroundColor(
-                Color.argb(80, Color.red(accent), Color.green(accent), Color.blue(accent))
+                Color.argb(if (isTvUiMode()) 205 else 80, Color.red(accent), Color.green(accent), Color.blue(accent))
             )
         }
         rvCategories.adapter?.notifyDataSetChanged()
@@ -1270,7 +1282,7 @@ class MainActivity : FragmentActivity() {
         if (currentState != UiState.EPG_GRID) updateUiState(UiState.EPG_GRID)
         renderDynamicTimeRuler()
         epgScrollSync.holdHorizontalPosition()
-        focusEpgRowAt(row, timelineX = dp(GUIDE_CURSOR_INSET_DP), preservedHorizontalScrollX = 0)
+        focusEpgRowAt(row, timelineX = guideCursorInsetPx(), preservedHorizontalScrollX = 0)
     }
 
     private fun pageGuideAtBoundary(forward: Boolean): Boolean {
@@ -2657,7 +2669,8 @@ class MainActivity : FragmentActivity() {
             use24Hour -> "HH:mm"
             else -> "h:mm a"
         }
-        tvGuideClock.text = SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
+        val clock = SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
+        tvGuideClock.text = if (isTvUiMode() && !showDate) "Channels     $clock" else clock
         tvGuideClock.bringToFront()
         tvGuideClock.visibility = View.VISIBLE
     }
@@ -2751,7 +2764,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun renderDynamicTimeRuler() {
-        val startMs = currentGuideTimelineStartMs()
+        // Reveal the start of shows crossing the half hour without moving the channel column.
+        val startMs = currentGuideTimelineStartMs() - if (isTvUiMode() && guideBrowseStartMs == null)
+            GUIDE_LEAD_MINUTES * 60_000L else 0L
         if (renderedGuideStartMs == startMs) return
         renderedGuideStartMs = startMs
         val restoreRow = if (currentMode == ContentMode.LIVE_TV && currentState == UiState.EPG_GRID &&
@@ -2760,7 +2775,10 @@ class MainActivity : FragmentActivity() {
         timeRulerContainer.removeAllViews()
         val sdf = SimpleDateFormat("EEE d, h:mm a", Locale.getDefault())
         val halfHourWidthPx = epgPxPerMinute * 30
-        val gridStartPx = dp(220)
+        val tvGuide = isTvUiMode()
+        val use24 = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_TIME_FORMAT, 0) == 1
+        val timeOnly = SimpleDateFormat(if (use24) "HH:mm" else "h:mm a", Locale.getDefault())
+        val gridStartPx = if (tvGuide) halfHourWidthPx / 2 else guideChannelWidth
         val startMinute = Calendar.getInstance().apply { timeInMillis = startMs }.get(Calendar.MINUTE)
         val minutesToNextHalfHour = (30 - (startMinute % 30)) % 30
         timeRulerContainer.setPadding(
@@ -2777,13 +2795,27 @@ class MainActivity : FragmentActivity() {
             timeInMillis = startMs
             add(Calendar.MINUTE, minutesToNextHalfHour)
         }
-        repeat(EpgGuideRange.WINDOW_MINUTES / 30) {
+        repeat(EpgGuideRange.WINDOW_MINUTES / 30) { slot ->
+            val remaining = EpgGuideRange.WINDOW_MINUTES - minutesToNextHalfHour - slot * 30
+            val tickWidth = if (tvGuide) minOf(30, remaining) * epgPxPerMinute else halfHourWidthPx
             val tv = TextView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(halfHourWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
-                text = sdf.format(cal.time)
+                layoutParams = LinearLayout.LayoutParams(tickWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+                text = when {
+                    !tvGuide -> sdf.format(cal.time)
+                    !android.text.format.DateUtils.isToday(cal.timeInMillis) ->
+                        SimpleDateFormat("EEE d", Locale.getDefault()).format(cal.time) + "  " + timeOnly.format(cal.time)
+                    else -> timeOnly.format(cal.time)
+                }
                 setTextColor(resources.getColor(R.color.tivimate_text_primary, theme))
                 gravity = android.view.Gravity.CENTER
                 textSize = 10f
+                if (tvGuide) {
+                    gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), 0, 0, 0)
+                    textSize = 12f
+                    setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                    setTextColor(0xffd2e3ff.toInt())
+                }
             }
             timeRulerContainer.addView(tv)
             cal.add(Calendar.MINUTE, 30)
@@ -2810,15 +2842,19 @@ class MainActivity : FragmentActivity() {
             (currentState == UiState.EPG_GRID || currentState == UiState.CATEGORIES)
     }
 
-    private fun updateNowTimeLinePosition(@Suppress("UNUSED_PARAMETER") scrollX: Int) {
+    private fun updateNowTimeLinePosition(scrollX: Int) {
         if (!::nowTimeLine.isInitialized) return
         if (!shouldShowNowTimeLine()) {
             nowTimeLine.visibility = View.GONE
             return
         }
-        // Fixed guide cursor: only the ruler and program rows move horizontally.
-        // Do not turn this back into a wall-clock position within the program grid.
-        val x = (dp(220) + dp(GUIDE_CURSOR_INSET_DP)).toFloat()
+        val tv = isTvUiMode()
+        val offset = guideCursorInsetPx() - if (tv) scrollX else 0
+        if (tv && (guideBrowseStartMs != null || offset < 0)) {
+            nowTimeLine.visibility = View.GONE
+            return
+        }
+        val x = (guideChannelWidth + offset).toFloat()
         nowTimeLine.translationX = x
         val panelWidth = if (::rightPanel.isInitialized) rightPanel.width else 0
         val minVisibleX = -nowTimeLine.width.toFloat()
@@ -2922,6 +2958,16 @@ class MainActivity : FragmentActivity() {
             }
         } else {
             topInfoDefaultHeightPx.takeIf { it > 0 } ?: dp(160)
+        }
+        if (!libraryMode && isTvUiMode()) {
+            val previewHeight = topHeight - topInfo.paddingTop - topInfo.paddingBottom
+            val previewWidth = (previewHeight * 16 + 4) / 9
+            val box = videoPreviewBox.layoutParams
+            if (previewHeight > 0 && (box.width != previewWidth || box.height != previewHeight)) {
+                box.width = previewWidth
+                box.height = previewHeight
+                videoPreviewBox.layoutParams = box
+            }
         }
         val showLibraryArtwork = libraryMode &&
             !(compactPortraitLibraryMode && currentState == UiState.CATEGORIES)
@@ -3929,7 +3975,7 @@ class MainActivity : FragmentActivity() {
             epgAdapter.suppressPlayingIndicatorUpdatesUntilMs = 0L
             epgAdapter.setCurrentPlayingChannelId(currentChannel?.id)
             epgAdapter.refreshPlayingIndicatorRows(currentChannel?.id)
-            centerRecyclerPosition(rvContent, targetRow, 34)
+            centerRecyclerPosition(rvContent, targetRow, dp(guideRowDp))
             if (currentState == UiState.EPG_GRID && currentLiveCategoryId == categoryId) {
                 rvContent.post { ensureLiveGuideFocus(targetRow) }
             }
@@ -4479,7 +4525,7 @@ class MainActivity : FragmentActivity() {
             epgAdapter.suppressPlayingIndicatorUpdatesUntilMs = 0L
             epgAdapter.setCurrentPlayingChannelId(currentChannel?.id)
             epgAdapter.refreshPlayingIndicatorRows(currentChannel?.id)
-            centerRecyclerPosition(rvContent, targetRow, 34)
+            centerRecyclerPosition(rvContent, targetRow, dp(guideRowDp))
             if (currentState == UiState.EPG_GRID && currentLiveCategoryId == categoryId) {
                 rvContent.post { ensureLiveGuideFocus(targetRow) }
             }
@@ -6970,7 +7016,7 @@ class MainActivity : FragmentActivity() {
             if (lm != null) {
                 val itemHeight = rvContent.findViewHolderForAdapterPosition(targetPos)?.itemView?.height
                     ?: rvContent.getChildAt(0)?.height
-                    ?: 34
+                    ?: dp(guideRowDp)
                 val offset = if (alignTop) 0 else ((rvContent.height - itemHeight) / 2).coerceAtLeast(0)
                 lm.scrollToPositionWithOffset(targetPos, offset)
             }
@@ -7025,8 +7071,16 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun guideFocusAnchorX(): Int {
-        // The fixed cursor is at the viewport's left edge, not at elapsed time.
-        return epgScrollSync.getCurrentX().coerceAtLeast(0) + dp(GUIDE_CURSOR_INSET_DP)
+        val scroll = epgScrollSync.getCurrentX().coerceAtLeast(0)
+        if (scroll == 0) return guideCursorInsetPx()
+        return scroll + dp(GUIDE_CURSOR_INSET_DP)
+    }
+
+    private fun guideCursorInsetPx(): Int {
+        val start = renderedGuideStartMs
+        if (!isTvUiMode() || guideBrowseStartMs != null || start == null) return dp(GUIDE_CURSOR_INSET_DP)
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, (GUIDE_LEAD_MINUTES + 30) * 60_000L)
+        return (elapsed * epgPxPerMinute / 60_000L).toInt()
     }
 
     private fun findProgramIndexForTimelineX(container: LinearLayout, timelineX: Int): Int {
@@ -7118,7 +7172,7 @@ class MainActivity : FragmentActivity() {
         // Keep scrolled poster rows inside the grid so they cannot cover the
         // backdrop/details header. The smaller focus zoom fits inside row spacing.
         rvContent.clipChildren = true
-        rvContent.clipToPadding = currentMode == ContentMode.LIVE_TV || isTouchscreenPhone()
+        rvContent.clipToPadding = currentMode == ContentMode.LIVE_TV || isTouchscreenPhone() || isTvUiMode()
         val currentLayout = rvContent.layoutManager
         val layoutMatches = if (shouldUseGrid) {
             currentLayout is GridLayoutManager
@@ -7183,7 +7237,7 @@ class MainActivity : FragmentActivity() {
             val target = position.coerceIn(0, adapter.itemCount - 1)
             val layout = rvContent.layoutManager
             if (layout is GridLayoutManager) {
-                layout.scrollToPositionWithOffset(target, if (isTouchscreenPhone()) 0 else dp(14))
+                layout.scrollToPositionWithOffset(target, if (isTouchscreenPhone() || isTvUiMode()) 0 else dp(14))
             } else {
                 (layout as? LinearLayoutManager)?.scrollToPositionWithOffset(target, dp(18))
             }
@@ -8589,6 +8643,7 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "GreenStreemEpg"
+        private const val GUIDE_LEAD_MINUTES = 10
         private const val GUIDE_CURSOR_INSET_DP = 4
         private const val DEBUG_EPG_FOCUS = false
         private const val LIVE_FOCUS_SAVE_DELAY_MS = 450L
