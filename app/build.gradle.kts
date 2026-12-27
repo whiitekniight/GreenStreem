@@ -60,8 +60,8 @@ android {
             buildConfigField("String", "BRANDED_SERVER_URL", "\"\"")
         }
         create("brandedSideload") {
-            versionCode = 144
-            versionName = "1.10.8"
+            versionCode = 145
+            versionName = "1.10.9"
             dimension = "distribution"
             applicationId = "com.example.greenstreem"
             buildConfigField("boolean", "PLAY_STORE_BUILD", "false")
