@@ -1,6 +1,6 @@
 {
-  "versionCode": 143,
-  "versionName": "1.10.7",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/3e4fcc6cc208a005e77dd7ffa08108cc26013343/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Ranks exact titles first and improves responsiveness when searching channels, movies, and series."
+  "versionCode": 144,
+  "versionName": "1.10.8",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/14bc1828636c93039649162afa2dc9800c7c1b70/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Settings now shows VPN connection status and shortcuts for Proton VPN Free, AirVPN (Eddie) and more. Advanced users can set up WireGuard. Pick a new gradient or solid color under Appearance."
 }
