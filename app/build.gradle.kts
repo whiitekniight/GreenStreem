@@ -74,7 +74,8 @@ android {
             applicationId = "com.greenstreem.tv"
             // Required by Google Play automatic protection for new uploads.
             minSdk = 24
-            // Inherit the current shared app version; keep Play feature releases aligned.
+            versionCode = 145
+            versionName = "1.10.9"
             buildConfigField("boolean", "PLAY_STORE_BUILD", "true")
             buildConfigField("boolean", "SIDELOAD_PRO_UNLOCKED", "false")
             buildConfigField("boolean", "BRANDED_SERVER_LOCKED", "false")

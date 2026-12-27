@@ -138,8 +138,6 @@ class SettingsActivity : AppCompatActivity() {
                 "Manage Groups" -> openProFeature("Group management is available in GreenStreem Pro.") {
                     startActivity(Intent(this, ManageGroupsActivity::class.java))
                 }
-                "VPN" -> startActivity(Intent().setClassName(this, "com.example.greenstreem.VpnSettingsActivity"))
-                "Real-Debrid" -> startActivity(Intent(this, DebridActivity::class.java))
                 "Updates" -> lifecycleScope.launch {
                     AppUpdater.checkForUpdates(this@SettingsActivity, manual = true)
                 }
@@ -149,6 +147,13 @@ class SettingsActivity : AppCompatActivity() {
                     openAdvanced(AdvancedSettingsActivity.Section.OTHER.id)
                 }
                 "About" -> openAdvanced(AdvancedSettingsActivity.Section.ABOUT.id)
+                else -> if (BuildConfig.BRANDED_SERVER_LOCKED) {
+                    when (item.title) {
+                        "VPN" -> startActivity(Intent().setClassName(this, "com.example.greenstreem.VpnSettingsActivity"))
+                        "Real-Debrid" -> startActivity(Intent(this, DebridActivity::class.java))
+                        else -> Unit
+                    }
+                } else Unit
             }
         }
         

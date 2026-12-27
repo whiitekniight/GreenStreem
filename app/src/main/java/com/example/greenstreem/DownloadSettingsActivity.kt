@@ -65,7 +65,7 @@ class DownloadSettingsActivity : AppCompatActivity() {
 
         root.addView(title)
         root.addView(subtitle)
-        root.addView(android.widget.Button(this).apply {
+        if (!BuildConfig.PLAY_STORE_BUILD) root.addView(android.widget.Button(this).apply {
             text = "Recordings / Choose recording storage"
             setTextColor(Color.WHITE)
             backgroundTintList = null

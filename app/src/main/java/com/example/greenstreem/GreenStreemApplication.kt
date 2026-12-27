@@ -31,7 +31,7 @@ open class GreenStreemApplication : Application() {
         BrandedServerMigration.apply(this)
         getSharedPreferences("iptv_prefs",Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(maintenanceListener)
         CloudBackupScheduler.scheduleAsync(this)
-        RecordingSchedule.restore(this)
+        if (!BuildConfig.PLAY_STORE_BUILD) RecordingSchedule.restore(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 if (activity.packageManager.hasSystemFeature("android.software.leanback") ||
@@ -43,7 +43,7 @@ open class GreenStreemApplication : Application() {
 
             override fun onActivityResumed(activity: Activity) {
                 PlayBillingManager.refreshPurchases()
-                if(RecordingShareService.enabled(activity) && !RecordingShareService.running) runCatching { RecordingShareService.start(activity) }
+                if(!BuildConfig.PLAY_STORE_BUILD && RecordingShareService.enabled(activity) && !RecordingShareService.running) runCatching { RecordingShareService.start(activity) }
                 foregroundActivity=java.lang.ref.WeakReference(activity)
                 showMaintenance(activity)
                 activity.applyGreenStreemFullscreenSafely()

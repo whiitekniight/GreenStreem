@@ -6,7 +6,16 @@
         android:name="android.permission.REQUEST_INSTALL_PACKAGES"
         tools:node="remove" />
 
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
     <application>
+        <activity android:name=".DebridActivity" tools:node="remove" />
+        <activity android:name=".RecordingsActivity" tools:node="remove" />
+        <activity android:name=".SharedRecordingsActivity" tools:node="remove" />
+        <activity android:name=".PcRecorderActivity" tools:node="remove" />
+        <service android:name=".RecordingService" tools:node="remove" />
+        <service android:name=".RecordingShareService" tools:node="remove" />
+        <receiver android:name=".RecordingAlarm" tools:node="remove" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

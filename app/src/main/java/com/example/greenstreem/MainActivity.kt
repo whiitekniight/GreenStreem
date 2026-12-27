@@ -828,9 +828,11 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         if(currentVodResumeKey!=null)startVodResumeTicker()
-        refreshRecordingMarkers()
-        recordingMarkerHandler.removeCallbacks(recordingMarkerTick)
-        recordingMarkerHandler.postDelayed(recordingMarkerTick,15000)
+        if (!BuildConfig.PLAY_STORE_BUILD) {
+            refreshRecordingMarkers()
+            recordingMarkerHandler.removeCallbacks(recordingMarkerTick)
+            recordingMarkerHandler.postDelayed(recordingMarkerTick,15000)
+        }
         restoreVolumeAfterInternalActivity()
         suppressExitOnUserLeaveHint = false
         PlayBillingManager.refreshPurchases()
@@ -1041,7 +1043,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private var pendingRecordingPermission: Pair<Channel, XtreamEpgListing?>? = null
-    private val recordingPermissionLauncher = registerForActivityResult(
+    private val recordingPermissionLauncher = if (BuildConfig.PLAY_STORE_BUILD) null else registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) {
         val selection = pendingRecordingPermission
@@ -1053,7 +1055,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun showRecordingOptions(channel: Channel, listing: XtreamEpgListing?) {
-        if(!ProEntitlement.isProUnlocked(this)) { showChannelOptions(channel); return }
+        if(BuildConfig.PLAY_STORE_BUILD || !ProEntitlement.isProUnlocked(this)) { showChannelOptions(channel); return }
         lifecycleScope.launch {
             val remote=if(PcRecorder.enabled(this@MainActivity)) runCatching { PcRecorder.jobs(this@MainActivity).getJSONArray("jobs") }.getOrNull() else null
             val now=System.currentTimeMillis()
@@ -1095,7 +1097,7 @@ class MainActivity : FragmentActivity() {
                 .setNegativeButton("Cancel",null).setPositiveButton("Enable scheduling") { _,_ ->
                     pendingRecordingPermission=channel to listing
                     suppressExitOnUserLeaveHint=true;muteForInternalActivity();postInternalActivityMutePasses()
-                    runCatching { recordingPermissionLauncher.launch(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
+                    runCatching { recordingPermissionLauncher?.launch(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
                         .onFailure { Toast.makeText(this,"Open Android Settings to allow Alarms & reminders",Toast.LENGTH_LONG).show() }
                 }.show()
             return
@@ -1153,6 +1155,7 @@ class MainActivity : FragmentActivity() {
         override fun run() { refreshRecordingMarkers();recordingMarkerHandler.postDelayed(this,15000) }
     }
     private fun refreshRecordingMarkers() {
+        if (BuildConfig.PLAY_STORE_BUILD) return
         if(!::epgAdapter.isInitialized) return
         lifecycleScope.launch {
             val marks=RecordingSchedule.jobs(this@MainActivity).filter { it.state in listOf("Scheduled","Recording") }
@@ -2576,9 +2579,20 @@ class MainActivity : FragmentActivity() {
         }
         findViewById<View>(R.id.navMovies)?.setOnClickListener { switchMode(ContentMode.MOVIES) }
         findViewById<View>(R.id.navSeries)?.setOnClickListener { switchMode(ContentMode.SERIES) }
-        findViewById<View>(R.id.navRecordings)?.setOnClickListener { launchInternalActivity(Intent(this, RecordingsActivity::class.java)) }
+        if (BuildConfig.PLAY_STORE_BUILD) {
+            findViewById<View>(R.id.navRecordings).visibility = View.GONE
+            findViewById<View>(R.id.navSeries).nextFocusDownId = R.id.navSettings
+            findViewById<View>(R.id.navSettings).nextFocusUpId = R.id.navSeries
+        } else {
+            findViewById<android.widget.TextView>(R.id.navRecordings).apply {
+                text = "Recordings"
+                visibility = View.VISIBLE
+                setOnClickListener { launchInternalActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) }
+            }
+        }
         if (BuildConfig.BRANDED_SERVER_LOCKED) {
-            findViewById<View>(R.id.navRealDebrid).apply {
+            findViewById<android.widget.TextView>(R.id.navRealDebrid).apply {
+                text = "Real-Debrid"
                 visibility = View.VISIBLE
                 setOnClickListener { launchInternalActivity(Intent(this@MainActivity, DebridActivity::class.java)) }
             }
@@ -6686,7 +6700,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleBackNavigation(): Boolean {
-        if (playbackFromDebrid) {
+        if (BuildConfig.BRANDED_SERVER_LOCKED && playbackFromDebrid) {
             playbackFromDebrid = false
             intent.removeExtra(DebridActivity.EXTRA_DEBRID_PLAYBACK)
             intent.removeExtra("play_url")
