@@ -39,6 +39,12 @@ class SeriesAiringsTest {
         assertEquals("S11E11",RecordingNames.xmlCode("onscreen","S11 E11"))
         assertEquals(null,RecordingNames.xmlCode("xmltv_ns",".4."))
     }
+    @Test fun combinedGuideTitleAndSynopsis() {
+        val desc = "S23 E12 Shelby in the Barn While closing the deal on a must-have neon Chevy sign in Alabama, Mike and Jersey go wild."
+        assertEquals(RecordingNames.Name("American Pickers","S23E12 - Shelby in the Barn.ts"),
+            RecordingNames.episode("American Pickers",desc,0))
+        assertEquals("S23E12 - American Pickers.ts",RecordingNames.episode("American Pickers","S23 E12 Mike finds a car.",0).file)
+    }
     @Test fun embeddedNumbersAreGrouped() {
         val show=RecordingNames.episode("The First 48 - S02E07 - The Call","",0)
         assertEquals("The First 48",show.folder)

@@ -24,6 +24,18 @@ internal object RecordingNames {
         return if(safe.isBlank() || reserved.matches(safe)) "Show $safe".trim() else safe
     }
     data class Name(val folder:String,val file:String)
+    // Some feeds run a title and a complete synopsis together on a single line.
+    private val synopsisStart = Regex(""" (?:While|When|After|Before|During|As|In|On|With) [a-z]""")
+    private fun episodeLabel(text: String): String {
+        if (text.length <= 90 && !text.endsWith(".")) return text
+        val end = synopsisStart.find(text)?.range?.first ?: return ""
+        val words = text.take(end).split(" ")
+        return if (words.size in 2..10 && words.first().firstOrNull()?.isUpperCase() == true &&
+            words.last().firstOrNull()?.isUpperCase() == true &&
+            words.all { it.firstOrNull()?.isUpperCase() == true || it in listOf("the","in","of","a","and","to","on","for","at") }
+        ) text.take(end) else ""
+    }
+
     fun episode(title:String,desc:String,start:Long):Name {
         val folder=segment(title.substringBeforeMatch())
         val first=desc.substringBefore('\n').trim()
@@ -31,7 +43,7 @@ internal object RecordingNames {
         val code=match?.let { parseCode(it.value) }
         val date=SimpleDateFormat("yyyy-MM-dd HHmm",Locale.US).format(Date(start))
         val subtitle=when {
-            number.containsMatchIn(first) -> first.substringAfter(number.find(first)!!.value).trimStart(' ',':','-','·','–').substringBefore(" | ")
+            number.containsMatchIn(first) -> first.substringAfter(number.find(first)!!.value).trimStart(' ',':','-','·','–').substringBefore(" | ").let(::episodeLabel)
             number.containsMatchIn(title) -> title.substringAfter(number.find(title)!!.value).trimStart(' ',':','-','·','–')
             '\n' in desc -> first
             else -> ""
