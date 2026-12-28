@@ -1,9 +1,20 @@
 package com.example.greenstreem
 
 import org.junit.Test
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 
 class SeriesAiringsTest {
+    @Test fun listingWithoutNumbersStillGetsAShowFolder() {
+        val name=RecordingNames.episode("Unearthed","Special access to investigations.",0)
+        assertEquals("Unearthed",name.folder)
+        assertTrue(name.file.matches(Regex("""[0-9-]{10} [0-9]{4} - Unearthed\.ts""")))
+    }
+    @Test fun xmlEpisodeAndSubtitleBecomeRecordingFile() {
+        val header=RecordingNames.description(RecordingNames.xmlCode("xmltv_ns","0.2."),"The Call","Story.")
+        assertEquals(RecordingNames.Name("Example","S01E03 - The Call.ts"), RecordingNames.episode("Example",header,0))
+    }
+
     private fun show(time:Long,title:String="The First 48")=SeriesAirings.Airing(title,time,time+100)
     @Test fun followsTitleAtDifferentTimes() {
         val slots=listOf(show(900),show(300,"The First 48: After Hours"),show(150,"THE  FIRST 48"),show(150),show(10))

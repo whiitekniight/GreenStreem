@@ -152,7 +152,7 @@ class RecordingsActivity : AppCompatActivity() {
         val previousOffset=recordingList?.getChildAt(0)?.top ?: 0
         val jobs=RecordingSchedule.jobs(this).sortedByDescending { it.start }
         selectedRecordingIds.retainAll(jobs.filter { canDelete(it) }.map { it.id }.toSet())
-        val destination = RecordingLocalFolders.destination(this)
+        val destination = RecordingLocalFolders.destination(this, detailed = true)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = px(if (narrow) 10 else 22)
@@ -205,13 +205,34 @@ class RecordingsActivity : AppCompatActivity() {
             toolbar.place(chip("Clear selection") { selectedRecordingIds.clear(); showJobs() })
         }
         val status = line()
-        val storage = TextView(this).apply {
-            text = destination?.let { "Saving to $it" } ?: "Choose storage before your first recording"
-            setTextColor(if (destination == null) 0xffffcc82.toInt() else 0xffc8d2df.toInt())
-            textSize = 14f
+        val marker = if (destination == null) 0xffffcc82.toInt() else 0xff78edcf.toInt()
+        val storage = LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(px(if(narrow) 8 else 14), px(5), px(10), px(5))
+            background = panel(if (destination == null) 0xff352c21.toInt() else 0xff153638.toInt(),12)
+                .apply { setStroke(px(1), if (destination == null) 0xff885e31.toInt() else 0xff2b7469.toInt()) }
+        }
+        if (!narrow) storage.place(ImageView(this).apply {
+            setImageResource(R.drawable.gs_folder_tree)
+            setColorFilter(marker)
+        })
+        val location = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        location.addView(TextView(this).apply {
+            text = if (destination == null) "RECORDING STORAGE" else "NEW RECORDINGS SAVE TO"
+            textSize = if (narrow) 10f else 11f
+            letterSpacing = .07f
+            setTypeface(null,android.graphics.Typeface.BOLD)
+            setTextColor(marker)
+        })
+        location.addView(TextView(this).apply {
+            text = destination ?: "Choose a storage location"
+            setTextColor(Color.WHITE)
+            textSize = if(narrow) 13f else 16f
+            setTypeface(null,android.graphics.Typeface.BOLD)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-        }
+        })
+        storage.place(location,1f)
         status.place(storage,1f)
         status.place(chip(if (destination == null) "Other storage" else "TV guide") {
             if (destination == null) chooseRecordingStorage() else openGuide()
@@ -501,7 +522,14 @@ class RecordingsActivity : AppCompatActivity() {
                 "Edit schedule" -> editLocalSchedule(job)
                 "Cancel recording" -> confirmCancelSchedule(Row(local=job))
                 "Delete recording" -> confirmDelete(listOf(job))
-                else -> AlertDialog.Builder(this).setMessage("${job.state}\n${job.bytes} bytes\n${if(job.treeUri.isNotBlank()) job.outputUri else "${job.server}/${job.share}/${job.folder}/${job.file}"}\n${job.detail}").setPositiveButton("OK",null).show()
+                else -> {
+                    val location = if (job.treeUri.isBlank()) RecordingLocalPaths.nasLabel(job.server,job.share,job.folder)
+                        else RecordingLocalFolders.treeLabel(this,job.treeUri)
+                    val file = if (job.treeUri.isNotBlank()) job.outputUri.ifBlank { job.file } else job.file
+                    AlertDialog.Builder(this).setTitle("Recording details")
+                        .setMessage("$location\n$file\n\n${job.state}  ·  ${android.text.format.Formatter.formatFileSize(this,job.bytes)}\n${job.detail}")
+                        .setPositiveButton("OK",null).show()
+                }
             }
         }.show()
     }

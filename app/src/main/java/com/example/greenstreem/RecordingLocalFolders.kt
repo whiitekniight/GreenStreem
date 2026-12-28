@@ -12,17 +12,28 @@ internal object RecordingLocalFolders {
     fun network(c: Context, id: String = profile(c)) =
         c.getSharedPreferences(if(id.isBlank()) DownloadPrefs.PREFS_NAME else "recordingNas_$id",0)
 
-    fun destination(c: Context): String? {
+    fun destination(c: Context, detailed: Boolean = false): String? {
         if (PcRecorder.enabled(c)) return "GreenStreem Server"
         val prefs = c.getSharedPreferences(DownloadPrefs.PREFS_NAME, 0)
         val tree = prefs.getString("recording_tree_uri", "").orEmpty()
-        if (tree.isNotBlank()) return if (direct(tree)) label(c, tree) else "Local / USB folder"
+        if (tree.isNotBlank()) {
+            if (!detailed) return if (direct(tree)) label(c, tree) else "Local / USB folder"
+            return treeLabel(c, tree)
+        }
         val nas = network(c)
         val server = nas.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
         val share = nas.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
         if (server.isBlank() || share.isBlank()) return null
-        return "Network folder · " + listOf(share, nas.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty())
-            .filter { it.isNotBlank() }.joinToString("/")
+        val folder = nas.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty()
+        if (detailed) return RecordingLocalPaths.nasLabel(server, share, folder)
+        return "Network folder · " + listOf(share, folder).filter { it.isNotBlank() }.joinToString("/")
+    }
+
+    fun treeLabel(c: Context, tree: String): String {
+        if (direct(tree)) return label(c, tree) + "  /  Recordings"
+        val id = runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(tree)) }.getOrNull()
+        val path = id?.substringAfter(':', "")?.trim('/')
+        return if (path.isNullOrBlank()) "Selected storage folder" else "Selected folder  ·  $path"
     }
 
     data class Target(val label: String,val folder: File,val removable: Boolean)
@@ -82,6 +93,14 @@ internal object RecordingLocalFolders {
 }
 
 internal object RecordingLocalPaths {
+    fun nasLabel(server: String, share: String, folder: String): String {
+        // Old profiles may contain a full SMB URL. Display only its host and chosen path.
+        val host = server.trim().substringAfter("://").substringBefore('/').substringAfterLast('@')
+            .substringBefore('?').substringBefore('#')
+        val path = listOf(host, share, folder).map { it.trim('/') }.filter { it.isNotBlank() }.joinToString("/")
+        return "NAS  ·  $path"
+    }
+
     fun child(folder: File,name: String): File {
         require(name.isNotBlank() && name!="." && name!=".." && '/' !in name && '\\' !in name) { "Invalid recording filename" }
         return File(folder,name).canonicalFile.also { require(it.parentFile==folder.canonicalFile) { "Recording must stay in its selected folder" } }

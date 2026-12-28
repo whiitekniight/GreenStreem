@@ -1253,8 +1253,7 @@ class MainActivity : FragmentActivity() {
                     else RecordingSchedule.add(this@MainActivity,if(test) "Test - $title" else title,channel.name,url,start,end,mode!="once",gs,ge,mode,if(test) 0 else minutes[before?.selectedItemPosition ?: 0],if(test) 0 else minutes[after.selectedItemPosition],
                         episode=if(!test && mode=="once" && listing!=null) {
                             val description=DataUtils.decodeBase64(listing.description)
-                            if(RecordingNames.numbered(title) || RecordingNames.numbered(description))
-                                RecordingNames.episode(title,description,listing.startTimestamp*1000) else null
+                            RecordingNames.episode(title,description,listing.startTimestamp*1000)
                         } else null)
                 }.onSuccess {
                     refreshRecordingMarkers()
