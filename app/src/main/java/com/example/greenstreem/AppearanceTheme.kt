@@ -13,15 +13,27 @@ import androidx.appcompat.widget.SwitchCompat
 object AppearanceTheme {
     private const val KEY_ACCENT = "appearance_accent"
 
+    const val FIRST_GRADIENT = 11
+    val DEFAULT_ACCENT = if (BuildConfig.BRANDED_SERVER_LOCKED) FIRST_GRADIENT else 0
+
+    fun applyLaunchThemeOnce(context: Context) {
+        if (!BuildConfig.BRANDED_SERVER_LOCKED) return
+        val prefs = context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
+        val key = "greenstreem_gradient_applied_v1"
+        if (!prefs.getBoolean(key, false)) {
+            prefs.edit().putInt(KEY_ACCENT, FIRST_GRADIENT).putBoolean(key, true).apply()
+        }
+    }
+
     data class Fade(val name: String, val start: Int, val end: Int, val accent: Int)
     val fades = listOf(
-        Fade("Studio · Blue to purple", 0xff2055dd.toInt(), 0xff843bd3.toInt(), 0xff8ac6ff.toInt()),
+        Fade("GreenStreem · Blue to purple", 0xff2055dd.toInt(), 0xff843bd3.toInt(), 0xff8ac6ff.toInt()),
         Fade("Lagoon · Teal to blue", 0xff007e77.toInt(), 0xff2148c5.toInt(), 0xff61e7e3.toInt()),
         Fade("Sunset · Orange to pink", 0xffbe501a.toInt(), 0xffb51e72.toInt(), 0xffffb985.toInt()),
         Fade("Orchid · Purple to rose", 0xff6431cc.toInt(), 0xffbc287c.toInt(), 0xffe6a7ff.toInt()),
         Fade("Forest · Green to teal", 0xff187d3e.toInt(), 0xff006779.toInt(), 0xff69f9ad.toInt())
     )
-    fun fade(context: Context) = fades.getOrNull(context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, 0) - 11)
+    fun fade(context: Context) = fades.getOrNull(context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, DEFAULT_ACCENT) - FIRST_GRADIENT)
     fun panel(context: Context, intensity: Float = 1f, radius: Int = 0, palette: Fade = fade(context) ?: fades.first()): GradientDrawable {
         fun shade(color: Int) = androidx.core.graphics.ColorUtils.blendARGB(0xff080f1c.toInt(), color, intensity)
         return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(shade(palette.start), shade(palette.end))).apply {
@@ -31,7 +43,7 @@ object AppearanceTheme {
 
     fun accentColor(context: Context): Int {
         fade(context)?.let { return it.accent }
-        return when (context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, 0)) {
+        return when (context.getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE).getInt(KEY_ACCENT, DEFAULT_ACCENT)) {
             1 -> Color.parseColor("#2196F3")
             2 -> Color.parseColor("#FF9800")
             3 -> Color.parseColor("#E91E63")

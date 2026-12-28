@@ -29,6 +29,7 @@ open class GreenStreemApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         BrandedServerMigration.apply(this)
+        AppearanceTheme.applyLaunchThemeOnce(this)
         getSharedPreferences("iptv_prefs",Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(maintenanceListener)
         CloudBackupScheduler.scheduleAsync(this)
         if (!BuildConfig.PLAY_STORE_BUILD) RecordingSchedule.restore(this)

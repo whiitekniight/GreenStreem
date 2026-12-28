@@ -40,7 +40,7 @@ internal object ColorPicker {
                         textSize = if (wide) 14f else 13f
                         setTextColor(Color.WHITE)
                         isFocusable = true
-                        val tile = AppearanceTheme.fades.getOrNull(i-11)?.let {
+                        val tile = AppearanceTheme.fades.getOrNull(i - AppearanceTheme.FIRST_GRADIENT)?.let {
                             AppearanceTheme.panel(context,1f,8,it)
                         } ?: GradientDrawable().apply {
                             cornerRadius = dp(8).toFloat()
@@ -54,8 +54,8 @@ internal object ColorPicker {
                 }
             }
         }
-        group("GRADIENT THEMES",11 until names.size, if (wide) 2 else 1)
-        group("SOLID ACCENTS",0..10, if (wide) 4 else 2)
+        group("GRADIENT THEMES",AppearanceTheme.FIRST_GRADIENT until names.size, if (wide) 2 else 1)
+        group("SOLID ACCENTS",0 until AppearanceTheme.FIRST_GRADIENT, if (wide) 4 else 2)
         dialog.setContentView(ScrollView(context).apply { addView(box) })
         dialog.show()
         dialog.window?.setLayout(minOf(dp(660),(context.resources.displayMetrics.widthPixels*.94).toInt()),-2)

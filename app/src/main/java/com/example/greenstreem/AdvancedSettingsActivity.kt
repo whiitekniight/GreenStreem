@@ -503,7 +503,7 @@ class AdvancedSettingsActivity : AppCompatActivity() {
                         "Teal",
                         "Lavender"
                     ) + AppearanceTheme.fades.map { it.name },
-                    0
+                    AppearanceTheme.DEFAULT_ACCENT
                 ),
                 Spec.Choice("appearance_ui_transparency", "User interface transparency", listOf("0%", "20%", "40%", "60%", "80%"), 1),
                 Spec.Action("Channel prefix cleanup", "channel_prefix_cleanup"),
