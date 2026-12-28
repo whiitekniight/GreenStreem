@@ -35,8 +35,17 @@ class PcRecorderActivity: AppCompatActivity() {
         root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(24,20,24,20);setBackgroundColor(0xff101820.toInt()) }
         setContentView(ScrollView(this).apply { addView(root) });ScreenBack.install(this)
         text("GreenStreem Client",26f)
-        text("Connect this GreenStreem app to a GreenStreem Server on your home network. The server records to its chosen local, USB or NAS folder. Keep that computer on and GreenStreem Server running; this device can be off after it confirms your schedule.")
         if(!PcRecorder.connected(this)) {
+            text("On your computer, type this address into your browser", 16f)
+            root.addView(TextView(this).apply {
+                text = "greenstreemlabs.com"
+                textSize = 23f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(AppearanceTheme.accentColor(this@PcRecorderActivity))
+                setPadding(0, 0, 0, 14)
+            })
+            text("Scroll down to GreenStreem Server for Windows or Linux. Download and run it on your computer, then choose Find GreenStreem Server here.", 16f)
+            text("Keep the computer on and connected to the same home network.", 15f)
             button("Find GreenStreem Server") {
                 lifecycleScope.launch {
                     runCatching { PcRecorder.discover() }.onSuccess { peers ->
@@ -48,6 +57,7 @@ class PcRecorderActivity: AppCompatActivity() {
             button("Enter server address") { connect("") }
             return
         }
+        text("Connect this GreenStreem app to a GreenStreem Server on your home network. The server records to its chosen local, USB or NAS folder. Keep that computer on and GreenStreem Server running; this device can be off after it confirms your schedule.")
         text("Connected to ${PcRecorder.address(this)}")
         button(if(PcRecorder.enabled(this)) "Recording destination: GreenStreem Server" else "Recording destination: this device") {
             AlertDialog.Builder(this).setTitle("Record using").setItems(arrayOf("GreenStreem Server — this device can be off","This device — local / USB / NAS")) { _,index -> PcRecorder.setEnabled(this,index==0);home() }.show()
