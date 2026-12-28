@@ -224,7 +224,7 @@ class RecordingsActivity : AppCompatActivity() {
             tabs[item] = button
             toolbar.place(button, if (narrow) (if(item==Tab.SCHEDULE) 1.35f else 1f) else 0f)
         }
-        val delete = chip("Delete selected") {
+        val delete = chip("Delete selected", tint = 0xffac2945.toInt()) {
             confirmDelete(RecordingSchedule.jobs(this).filter { it.id in selectedRecordingIds && canDelete(it) })
         }
         val clear = chip("Clear selection") {
@@ -232,8 +232,15 @@ class RecordingsActivity : AppCompatActivity() {
             selectedRecordingIds.clear()
             updateChecks()
         }
-        toolbar.place(delete)
-        toolbar.place(clear)
+        delete.setTypeface(null, android.graphics.Typeface.BOLD)
+        toolbar.place(delete, if (narrow) 1.4f else 0f)
+        toolbar.place(clear, if (narrow) 1f else 0f)
+        val shortcut = TextView(this).apply {
+            text = "Press → on a recording to reach Delete selected"
+            textSize = 14f
+            setTextColor(0xffc4d0dc.toInt())
+        }
+        if (!narrow) toolbar.place(shortcut, 1f)
         // Keep the same ListView and selected child while switching selection mode.
         updateChecks = {
             val selecting = selectedRecordingIds.isNotEmpty()
@@ -241,6 +248,7 @@ class RecordingsActivity : AppCompatActivity() {
             delete.text = "Delete selected (${selectedRecordingIds.size})"
             delete.visibility = if (selecting) View.VISIBLE else View.GONE
             clear.visibility = delete.visibility
+            shortcut.visibility = if (selecting && !toolbar.isInTouchMode) View.VISIBLE else View.GONE
             recordingList?.let { current ->
                 for (i in 0 until current.childCount) {
                     val row = rows.getOrNull(current.firstVisiblePosition + i) ?: continue
@@ -375,7 +383,25 @@ class RecordingsActivity : AppCompatActivity() {
                 list.removeCallbacks(hold)
             }
         }
+        for (button in listOf(delete, clear)) {
+            button.setOnKeyListener { _, key, event ->
+                if (key != android.view.KeyEvent.KEYCODE_DPAD_DOWN) return@setOnKeyListener false
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    list.requestFocus()
+                    val index = rows.indexOfFirst { it.id == lastRowId }
+                    if (index >= 0) list.setSelection(index)
+                }
+                true
+            }
+        }
         list.setOnKeyListener { _, key, event ->
+            if (key == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && selectedRecordingIds.isNotEmpty()) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    lastRowId = rows.getOrNull(list.selectedItemPosition)?.id
+                    delete.requestFocus()
+                }
+                return@setOnKeyListener true
+            }
             if (key != android.view.KeyEvent.KEYCODE_DPAD_CENTER && key != android.view.KeyEvent.KEYCODE_ENTER &&
                 key != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return@setOnKeyListener false
             val pos = list.selectedItemPosition
@@ -689,7 +715,7 @@ class RecordingsActivity : AppCompatActivity() {
                             .setPositiveButton("OK",null).show()
                     }
                 }
-            }.show()
+            }.show().getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
     }
 
     private fun play(job: RecordingSchedule.Job) {
