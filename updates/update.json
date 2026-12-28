@@ -1,6 +1,6 @@
 {
-  "versionCode": 146,
-  "versionName": "1.10.10",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/2c75f729b3894e815c461c50cee410196359350a/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Guided NAS and USB setup, series recording from the TV guide, and show folders with episode numbers and titles when available. Hold OK to select saved recordings, then press Right for Delete selected. Focus stays on your row. Everyone starts with the new blue-to-purple GreenStreem theme. Change it anytime in Settings under Appearance."
+  "versionCode": 147,
+  "versionName": "1.10.11",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/39282f074c6462cdeb5c255992d8fad0f8cd930e/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "The live TV guide on phones and tablets now moves the time marker with the clock and keeps your place while you scroll. For Windows and Linux setup instructions, open Recordings \u2192 Advanced \u2192 Record with a computer."
 }
