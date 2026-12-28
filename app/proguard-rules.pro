@@ -3,6 +3,9 @@
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 # jcifs reads the configured SMB dialects by enum name.
 -keep enum jcifs.DialectVersion { *; }
+# Distinguish an SMB server refusal from a local refusal of guest access.
+-keepnames class jcifs.smb.SmbSessionImpl
+-keepnames class jcifs.smb.SmbTransportImpl
 
 # Keep only this reflection model, not the whole application package.
 -keep,allowoptimization,allowobfuscation class com.example.greenstreem.PlaylistProfile

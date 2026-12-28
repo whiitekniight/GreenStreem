@@ -15,9 +15,20 @@ internal enum class NasStep {
 
     fun problem(error: Throwable): Pair<String,String> {
         val causes=generateSequence(error) { it.cause }.take(10).toList()
-        val status=causes.filterIsInstance<SmbException>().lastOrNull()?.ntStatus
+        if (causes.any { it is java.security.NoSuchAlgorithmException })
+            return "SMB support unavailable" to "GreenStreem could not load a required file sharing component on this device. Check for an app update."
+        val smb=causes.filterIsInstance<SmbException>().lastOrNull()
+        val status=smb?.ntStatus
         when(status) {
-            NT_STATUS_LOGON_FAILURE -> return "NAS login rejected" to "The NAS did not accept this SMB sign-in. Check the typed password and account access to file sharing. No folder changes were made by this sign-in. (C000006D)"
+            NT_STATUS_LOGON_FAILURE -> {
+                // jcifs-ng 2.1.10 also uses LOGON_FAILURE locally if it gets a guest session.
+                // Use the origin for diagnostics only. Never change authentication or retry here.
+                val origin=smb.stackTrace.firstOrNull()?.className
+                if (origin=="jcifs.smb.SmbSessionImpl" && smb is jcifs.smb.SmbAuthException)
+                    return "NAS offered guest access" to "GreenStreem needs a named account to save recordings. Check the NAS username and file sharing access. (Guest)"
+                val code=if (origin=="jcifs.smb.SmbTransportImpl") "NAS C000006D" else "SMB C000006D"
+                return "NAS sign-in failed" to "Check that this account works for network file sharing. If it already works on another device, use the same username and NAS address here. ($code)"
+            }
             NT_STATUS_WRONG_PASSWORD -> return "NAS password rejected" to "Check the password using Show password before trying again."
             NT_STATUS_NO_SUCH_USER -> return "NAS account not found" to "Check the username on this NAS."
             NT_STATUS_ACCOUNT_LOCKED_OUT, NT_STATUS_ACCOUNT_DISABLED, NT_STATUS_PASSWORD_EXPIRED,

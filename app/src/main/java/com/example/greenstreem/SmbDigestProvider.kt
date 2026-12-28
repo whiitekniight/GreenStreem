@@ -1,10 +1,15 @@
 package com.example.greenstreem
 
-/** Supply NTLM's digest directly; Android's built-in BC provider cannot load app classes. */
-internal class SmbDigestProvider : java.security.Provider("GreenStreemSMB",1.0,"SMB authentication digest") {
+/** Use the bundled Bouncy Castle implementations only for jcifs, including on minified Android builds. */
+internal class SmbDigestProvider : java.security.Provider("GreenStreemSMB",1.0,"SMB authentication and signing") {
     init {
         putService(object: Service(this,"MessageDigest","MD4",SmbMd4::class.java.name,emptyList(),emptyMap()) {
             override fun newInstance(parameter: Any?): Any = SmbMd4()
+        })
+        // jcifs uses the same provider for SMB 3.0/3.0.2 signing as for NTLM.
+        putService(object: Service(this, "Mac", "AESCMAC",
+            org.bouncycastle.jcajce.provider.symmetric.AES.AESCMAC::class.java.name, emptyList(), emptyMap()) {
+            override fun newInstance(parameter: Any?) = org.bouncycastle.jcajce.provider.symmetric.AES.AESCMAC()
         })
     }
 }
