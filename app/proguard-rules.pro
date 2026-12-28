@@ -1,6 +1,8 @@
 # Persisted playlist JSON uses field names from pre-optimization releases.
 # jcifs uses SLF4J's optional binding; absent bindings intentionally use its NOP fallback.
 -dontwarn org.slf4j.impl.StaticLoggerBinder
+# jcifs reads the configured SMB dialects by enum name.
+-keep enum jcifs.DialectVersion { *; }
 
 # Keep only this reflection model, not the whole application package.
 -keep,allowoptimization,allowobfuscation class com.example.greenstreem.PlaylistProfile

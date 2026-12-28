@@ -116,7 +116,16 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
             val name=field("Account username on the NAS",user)
             val password=field("NAS password",pass,true)
             val share=field("Optional shared folder  ·  video",path)
-            option("Continue") {
+            val mask=password.transformationMethod
+            val toggle=a.chip("Show password") {}
+            toggle.setOnClickListener {
+                val reveal=password.transformationMethod!=null
+                password.transformationMethod=if(reveal) null else mask
+                toggle.text=if(reveal) "Hide password" else "Show password"
+                if(reveal) dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            dialog?.setOnDismissListener { password.transformationMethod=mask }
+            option("Sign in") {
                 host=server.text.toString().trim().removePrefix("smb://").trim('/')
                 user=name.text.toString().trim()
                 pass=password.text.toString()
@@ -124,11 +133,15 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
                 when {
                     !host.matches(Regex("[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*")) -> server.error="Enter just the NAS name or IP address"
                     user.isBlank() -> name.error="Enter your NAS username"
+                    pass.isEmpty() -> password.error="Enter your NAS password"
                     path.isNotEmpty() && path.split('/').any { !valid(it) } -> share.error="Use a shared folder like video/Recordings"
                     path.isBlank() -> browse("")
-                    else -> chooseName(path)
+                    else -> waitFor("Checking access to $host/$path…", {
+                        SmbBrowser.checkShare(host,user,pass,path.substringBefore('/'),path.substringAfter('/',""))
+                    },::credentials,NasStep.FOLDERS) { chooseName(path) }
                 }
             }
+            addView(toggle,LinearLayout.LayoutParams(-1,-2).apply { topMargin=px(6) })
         }
     }
     private fun LinearLayout.alternatives() {
@@ -139,7 +152,7 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
     private fun browse(location: String) {
         val share=location.substringBefore('/').ifEmpty { null }
         val folder=location.substringAfter('/',"")
-        waitFor("Finding folders on $host…",{ SmbBrowser.listFolders(host,user,pass,share,folder).filter { valid(it.name) } },::credentials, if(share==null) NasStep.SHARES else NasStep.FOLDERS) { entries ->
+        waitFor("Finding folders on $host…",{ SmbBrowser.listFolders(host,user,pass,share,folder,modern=true).filter { valid(it.name) } },::credentials, if(share==null) NasStep.SHARES else NasStep.FOLDERS) { entries ->
             if (share==null && entries.isEmpty()) {
                 page("No shared folders listed","Enter the name of an existing share. If your NAS has none, its owner must enable a shared folder with write access first.") {
                     option("Enter shared folder") { credentials() }
@@ -185,7 +198,7 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
 
     private fun testAndSave(share:String,folder:String) {
         waitFor("Testing a temporary file…",{ SmbBrowser.testRecordingFolder(host,user,pass,share,folder) },::credentials,NasStep.WRITE) {
-            val id=java.util.UUID.randomUUID().toString()
+            val id=SmbBrowser.MODERN_PROFILE+java.util.UUID.randomUUID().toString()
             RecordingLocalFolders.network(a,id).edit().putString(DownloadPrefs.KEY_SMB_SERVER,host)
                 .putString(DownloadPrefs.KEY_SMB_SHARE,share).putString(DownloadPrefs.KEY_SMB_FOLDER,folder)
                 .putString(DownloadPrefs.KEY_SMB_USERNAME,user).putString(DownloadPrefs.KEY_SMB_PASSWORD,pass).apply()

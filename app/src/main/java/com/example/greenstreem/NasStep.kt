@@ -17,8 +17,9 @@ internal enum class NasStep {
         val causes=generateSequence(error) { it.cause }.take(10).toList()
         val status=causes.filterIsInstance<SmbException>().lastOrNull()?.ntStatus
         when(status) {
-            NT_STATUS_LOGON_FAILURE, NT_STATUS_WRONG_PASSWORD, NT_STATUS_NO_SUCH_USER ->
-                return "NAS login rejected" to "Use the account you sign in to the NAS with. The NAS name and username can be different. Check the password too."
+            NT_STATUS_LOGON_FAILURE -> return "NAS login rejected" to "The NAS did not accept this SMB sign-in. Check the typed password and account access to file sharing. No folder changes were made by this sign-in. (C000006D)"
+            NT_STATUS_WRONG_PASSWORD -> return "NAS password rejected" to "Check the password using Show password before trying again."
+            NT_STATUS_NO_SUCH_USER -> return "NAS account not found" to "Check the username on this NAS."
             NT_STATUS_ACCOUNT_LOCKED_OUT, NT_STATUS_ACCOUNT_DISABLED, NT_STATUS_PASSWORD_EXPIRED,
             NT_STATUS_PASSWORD_MUST_CHANGE, NT_STATUS_ACCOUNT_RESTRICTION, NT_STATUS_LOGON_TYPE_NOT_GRANTED ->
                 return "NAS account unavailable" to "Check the account status on your NAS before trying again."

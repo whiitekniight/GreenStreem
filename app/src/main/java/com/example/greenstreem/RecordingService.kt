@@ -100,7 +100,7 @@ class RecordingService : Service() {
                             RecordingSchedule.save(this,job.copy(state="Recording"))
                         }
                     }
-                    SmbBrowser.openRecordingOutput(job.server,user,pass,job.share,job.folder,job.file)
+                    SmbBrowser.openRecordingOutput(job.server,user,pass,job.share,job.folder,job.file,job.nas)
                 }
                 }
             )
