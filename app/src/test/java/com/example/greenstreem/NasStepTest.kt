@@ -24,7 +24,8 @@ class NasStepTest {
         refusal.stackTrace=arrayOf(StackTraceElement("jcifs.smb.SmbTransportImpl","checkStatus",null,0))
         val problem=NasStep.SHARES.problem(java.io.IOException("private",refusal))
         assertTrue(problem.second.contains("NAS C000006D"))
-        assertFalse(problem.toString().contains("password"))
+        assertTrue(problem.second.contains("physical remote"))
+        assertFalse(problem.toString().contains("wrong password",ignoreCase=true))
         assertFalse(problem.toString().contains("private"))
     }
 

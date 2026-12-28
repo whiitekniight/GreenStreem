@@ -27,7 +27,7 @@ internal enum class NasStep {
                 if (origin=="jcifs.smb.SmbSessionImpl" && smb is jcifs.smb.SmbAuthException)
                     return "NAS offered guest access" to "GreenStreem needs a named account to save recordings. Check the NAS username and file sharing access. (Guest)"
                 val code=if (origin=="jcifs.smb.SmbTransportImpl") "NAS C000006D" else "SMB C000006D"
-                return "NAS sign-in failed" to "Check that this account works for network file sharing. If it already works on another device, use the same username and NAS address here. ($code)"
+                return "NAS sign-in failed" to "Using a phone as a TV remote? Clear the password and enter it with the TV’s on-screen keyboard using the physical remote. Otherwise check the NAS username and file sharing access. ($code)"
             }
             NT_STATUS_WRONG_PASSWORD -> return "NAS password rejected" to "Check the password using Show password before trying again."
             NT_STATUS_NO_SUCH_USER -> return "NAS account not found" to "Check the username on this NAS."
