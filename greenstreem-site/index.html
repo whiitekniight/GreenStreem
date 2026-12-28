@@ -86,13 +86,14 @@
     <h1>GreenStreem Labs</h1>
     <p>GreenStreem customer app download for Android TV and compatible Android devices.</p>
     <a class="download" href="/downloads/greenstreem-customer.apk">Download GreenStreem APK</a>
-    <p><strong>Android 1.10.10</strong> adds guided NAS and USB recording setup. Hold OK on a TV guide listing to record a show or series. Recordings shows where files are saved and groups episodes by show when guide data is available. Select multiple recordings and press Right to reach Delete selected. The new GreenStreem blue-to-purple theme is ready on first launch. Change it anytime in Settings under Appearance. Real-Debrid and TV setup by QR or six-character code are also available. Approve the TV from My GreenStreem Devices to load your active service and restore your saved cloud setup when available.</p>
+    <p><strong>Android 1.10.11</strong> brings a moving time marker to the live TV guide on phones and tablets. The marker follows the clock while you scroll through channels. To set up recording on a computer, open <strong>Recordings &rarr; Advanced &rarr; Record with a computer</strong> in the app. You can download GreenStreem Server for Windows or Linux below.</p>
+    <p><strong>Recording and setup</strong> &mdash; Choose a NAS or USB drive in Recordings. Hold OK on a TV guide listing to record a show or series. Recordings shows where files are saved and groups episodes by show when guide data is available. Select multiple recordings and press Right to reach Delete selected. The new GreenStreem blue-to-purple theme is ready on first launch. Change it anytime in Settings under Appearance. Real-Debrid and TV setup by QR or six-character code are also available. Approve the TV from My GreenStreem Devices to load your active service and restore your saved cloud setup when available.</p>
     <p><strong>Earlier updates</strong>: Live channel changes are quicker. The pause buffer now starts when you pause live TV. Includes recent playback, casting, recording controls and layout improvements.</p>
     <p class="note">Live pause is temporary and stays on your device. Changing channels or ending the session clears it; keep the device on and connected. Available storage and stream compatibility can shorten or disable the pause window. It does not create a saved recording or use your NAS. Casting pause depends on the receiving TV.</p>
     <p class="note">After downloading, open the APK on your device and allow installation if Android asks. Existing users can also check for updates inside GreenStreem.</p>
     <section id="recording-preview" class="note" aria-labelledby="preview-title">
       <h2 id="preview-title">GreenStreem Server &mdash; preview 0.3.1</h2>
-      <p>Your own Windows or Linux computer records while your phone, tablet or TV app is off. Save to an existing local, USB or accessible NAS folder. Use GreenStreem Client in Android 1.9.94 to connect and manage recordings.</p>
+      <p>Your own Windows or Linux computer records while your phone, tablet or TV app is off. Save to an existing local, USB or accessible NAS folder. Keep your computer and Android device on the same home network during setup.</p>
       <p>Hold a guide program for <strong>Record now, Schedule recording or Stop / cancel</strong>. Manage scheduled recordings in the app: edit or cancel them, choose one-time, weekly, weekdays or daily repeats, and set 0&ndash;30 extra minutes before and after (three minutes each by default).</p>
       <p><strong>Keep the recorder computer on, signed in and running, with its storage connected.</strong> Turn off your Android device only after the recorder confirms the schedule. One MPEG-TS recording at a time is supported. Device-only recording remains available.</p>
     </section>
@@ -102,7 +103,7 @@
       <ol>
         <li>Close the old recorder when it has no recording in progress. Extract the <strong>entire ZIP</strong> to a folder on your Windows PC, then open <strong>GreenStreem Server.exe</strong>. Keep all files from the ZIP together.</li>
         <li>Choose an existing recording folder. For a NAS, open its shared folder in File Explorer and sign in first.</li>
-        <li>In GreenStreem, open <strong>Recordings &rarr; Options &rarr; GreenStreem Client &rarr; Find GreenStreem Server</strong>. If already connected, keep that connection.</li>
+        <li>In GreenStreem, open <strong>Recordings &rarr; Advanced &rarr; Record with a computer &rarr; Find GreenStreem Server</strong>. If already connected, keep that connection.</li>
         <li>For a new connection, click <strong>Connect a device</strong> on the computer and enter its code in the app.</li>
         <li>Schedule a program and wait for confirmation. Open <strong>Recordings</strong> in the app to replay or manage computer recordings directly &mdash; no separate shared-folder setup is needed.</li>
       </ol>
@@ -116,7 +117,7 @@
         <li>Extract the archive. Requires <strong>Python 3.10 or newer, Tk and venv</strong>. On Ubuntu/Debian, install <code>python3-tk</code> and <code>python3-venv</code> if needed.</li>
         <li>Open a terminal in the extracted folder and run <code>sh start-recorder.sh</code>. It prepares the app and opens GreenStreem Server.</li>
         <li>Choose an existing local or USB folder, or a NAS share already mounted in your Linux file manager.</li>
-        <li>Connect from Android using the same steps as Windows. Computer recordings appear directly in the app&rsquo;s <strong>Recordings</strong> list.</li>
+        <li>In the Android app, open <strong>Recordings &rarr; Advanced &rarr; Record with a computer &rarr; Find GreenStreem Server</strong>. Select your computer, click <strong>Connect a device</strong> on Linux and enter the code in the app. Computer recordings appear directly in the app&rsquo;s <strong>Recordings</strong> list.</li>
       </ol>
       <p>Keep Linux awake; disable automatic sleep for scheduled recording. Optional desktop sign-in startup is available in the recorder. Headless setup instructions are included in the archive.</p>
     </section>
