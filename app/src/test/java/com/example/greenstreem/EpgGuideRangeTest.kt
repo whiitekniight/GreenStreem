@@ -6,6 +6,20 @@ import org.junit.Test
 class EpgGuideRangeTest {
     private val now = 1_790_000_000_000L
 
+    @Test fun markerTracksTimeAndHorizontalScrolling() {
+        assertEquals(210, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000, 14, 0))
+        assertEquals(212, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000 + 10_000, 14, 0))
+        assertEquals(70, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000, 14, 140))
+        assertTrue(EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000, 14, 220) < 0)
+    }
+
+    @Test fun markerUsesTheRenderedWindowAcrossHalfHourRollover() {
+        val next = now + 30 * 60_000
+        assertEquals(420, EpgGuideRange.nowOffsetPx(now, next, 14, 0))
+        assertEquals(0, EpgGuideRange.nowOffsetPx(next, next, 14, 0))
+        assertTrue(EpgGuideRange.nowOffsetPx(next, now, 14, 0) < 0)
+    }
+
     @Test fun browsingCanReachTheEndOfEachConfiguredRange() {
         for (days in listOf(1, 2, 3, 7)) {
             var position = now

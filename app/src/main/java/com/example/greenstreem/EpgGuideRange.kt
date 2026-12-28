@@ -6,6 +6,13 @@ object EpgGuideRange {
     const val PAGE_MINUTES = 180
     const val DAY_MS = 86_400_000L
 
+    /** Offset from the channel column. A negative result is outside the visible grid. */
+    fun nowOffsetPx(startMs: Long, nowMs: Long, pxPerMinute: Int, scrollX: Int): Int {
+        val elapsed = nowMs - startMs
+        if (elapsed !in 0L until WINDOW_MINUTES * 60_000L) return -1
+        return (elapsed * pxPerMinute / 60_000L).toInt() - scrollX
+    }
+
     fun daysForIndex(index: Int): Int = intArrayOf(1, 2, 3, 7)[index.coerceIn(0, 3)]
 
     fun clampStart(requestedMs: Long, nowStartMs: Long, days: Int): Long =

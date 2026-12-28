@@ -1031,7 +1031,7 @@ class MainActivity : FragmentActivity() {
         if (::nowTimeLine.isInitialized) {
             val accent = AppearanceTheme.accentColor(this)
             nowTimeLine.setBackgroundColor(
-                Color.argb(if (isTvUiMode()) 205 else 80, Color.red(accent), Color.green(accent), Color.blue(accent))
+                Color.argb(205, Color.red(accent), Color.green(accent), Color.blue(accent))
             )
         }
         rvCategories.adapter?.notifyDataSetChanged()
@@ -2812,10 +2812,13 @@ class MainActivity : FragmentActivity() {
         renderDynamicTimeRuler()
         uiTickRunnable?.let { uiTickHandler.removeCallbacks(it) }
         uiTickRunnable = Runnable {
-            renderDynamicTimeRuler()
+            // A phone fling must not rebind rows or roll the window under the finger.
+            // The next idle tick catches up using the actual time, without seeking focus.
+            val deferRows = !isTvUiMode() && isRvContentScrolling
+            if (!deferRows) renderDynamicTimeRuler()
             updateGuideClock()
             updateNowTimeLine()
-            refreshLiveGuideForClockTick()
+            if (!deferRows) refreshLiveGuideForClockTick()
             uiTickHandler.postDelayed(uiTickRunnable!!, 10_000L)
         }
         updateGuideClock()
@@ -2942,7 +2945,7 @@ class MainActivity : FragmentActivity() {
             GUIDE_LEAD_MINUTES * 60_000L else 0L
         if (renderedGuideStartMs == startMs) return
         renderedGuideStartMs = startMs
-        val restoreRow = if (currentMode == ContentMode.LIVE_TV && currentState == UiState.EPG_GRID &&
+        val restoreRow = if ((isTvUiMode() || !rvContent.isInTouchMode) && currentMode == ContentMode.LIVE_TV && currentState == UiState.EPG_GRID &&
             ::epgAdapter.isInitialized && rvContent.hasFocus()
         ) resolveFocusedEpgRowPosition() else null
         timeRulerContainer.removeAllViews()
@@ -3021,10 +3024,11 @@ class MainActivity : FragmentActivity() {
             nowTimeLine.visibility = View.GONE
             return
         }
-        val tv = isTvUiMode()
-        val offset = guideCursorInsetPx() - if (tv) scrollX else 0
-        if (tv && (guideBrowseStartMs != null || offset < 0)) {
-            nowTimeLine.visibility = View.GONE
+        // Draw over the rendered time grid. The mobile D-pad cursor stays independent.
+        val offset = if (isTvUiMode()) guideCursorInsetPx() - scrollX else
+            renderedGuideStartMs?.let { EpgGuideRange.nowOffsetPx(it, System.currentTimeMillis(), epgPxPerMinute, scrollX) } ?: -1
+        if (guideBrowseStartMs != null || offset < 0) {
+            nowTimeLine.visibility = View.INVISIBLE
             return
         }
         val x = (guideChannelWidth + offset).toFloat()
