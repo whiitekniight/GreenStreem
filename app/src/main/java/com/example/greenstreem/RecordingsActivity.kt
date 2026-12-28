@@ -40,6 +40,8 @@ class RecordingsActivity : AppCompatActivity() {
     private var player: ExoPlayer?=null
     private val casting by lazy { TvCastingController(this) }
     private val selectedRecordingIds=linkedSetOf<String>()
+    private var updateChecks: () -> Unit = {}
+    private var lastRowId: String? = null
     private var recordingList: ListView?=null
     private data class Row(val local: RecordingSchedule.Job?=null,val remote: org.json.JSONObject?=null) {
         val id: String get()=local?.id ?: "pc:"+remote!!.getString("id")
@@ -83,6 +85,8 @@ class RecordingsActivity : AppCompatActivity() {
         }
         setOnClickListener { action() }
     }
+    private fun Row.label() = (if (id in selectedRecordingIds) "✓  " else "") +
+        (local?.title ?: remote!!.optString("title","Recording"))
     private fun Row.pending() = (local?.state ?: remote?.optString("state")) in listOf("Scheduled", "Recording")
     private fun Row.saved() = !pending() && (local?.bytes ?: remote?.optLong("bytes") ?: 0L) > 0
     private fun Row.startTime() = local?.start ?: remote!!.getLong("start")
@@ -92,19 +96,23 @@ class RecordingsActivity : AppCompatActivity() {
         val oldPosition=list.firstVisiblePosition
         val oldId=rows.getOrNull(oldPosition)?.id
         val offset=list.getChildAt(0)?.top ?: 0
-        val focusedId=rows.getOrNull(list.selectedItemPosition)?.id
+        val selected = list.selectedItemPosition
+        val focusedId=rows.getOrNull(selected)?.id
+        val selectedTop=list.getChildAt(selected-oldPosition)?.top ?: 0
         val all = RecordingSchedule.jobs(this).map { Row(local=it) } + remoteJobs.map { Row(remote=it) }
         val saved = all.filter { it.saved() }
         val scheduled = all.filter { it.pending() }
         tabs[Tab.SAVED]?.text = "Saved (${saved.size})"
         tabs[Tab.SCHEDULE]?.text = "Scheduled (${scheduled.size})"
-        rows = when (tab) {
+        val updated = when (tab) {
             Tab.SAVED -> saved.sortedByDescending { it.startTime() }
             Tab.SCHEDULE -> scheduled.sortedBy { it.startTime() }
             Tab.ALL -> all.sortedByDescending { it.startTime() }
         }
+        if (rows == updated && list.childCount > 0) return
+        rows = updated
         listAdapter?.notifyDataSetChanged()
-        if(focusedId!=null && list.hasFocus()) list.setSelection(rows.indexOfFirst { it.id==focusedId }.coerceAtLeast(0))
+        if(focusedId!=null && list.hasFocus()) list.setSelectionFromTop(rows.indexOfFirst { it.id==focusedId }.takeIf { it>=0 } ?: selected.coerceAtMost(rows.lastIndex),selectedTop)
         else list.setSelectionFromTop(rows.indexOfFirst { it.id==oldId }.takeIf { it>=0 } ?: oldPosition.coerceAtMost((rows.size-1).coerceAtLeast(0)),offset)
     }
     private suspend fun refreshRemote() {
@@ -120,7 +128,8 @@ class RecordingsActivity : AppCompatActivity() {
     private fun toggleSelection(job: RecordingSchedule.Job) {
         if(!canDelete(job)) { Toast.makeText(this,"Cancel this recording and wait for it to stop before deleting",Toast.LENGTH_LONG).show(); return }
         if(!selectedRecordingIds.add(job.id)) selectedRecordingIds.remove(job.id)
-        showJobs()
+        lastRowId = job.id
+        updateChecks()
     }
     override fun onCreate(state: Bundle?) { super.onCreate(state)
         if(!ProFeatureGate.require(this,"Scheduled recordings are available in GreenStreem Pro.")) return
@@ -129,7 +138,7 @@ class RecordingsActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object: androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if(player!=null) { player?.release(); player=null; showJobs() }
-                else if(selectedRecordingIds.isNotEmpty()) { selectedRecordingIds.clear(); showJobs() }
+                else if(selectedRecordingIds.isNotEmpty()) { selectedRecordingIds.clear(); updateChecks() }
                 else if(tab != Tab.SAVED) { tab = Tab.SAVED; showJobs() }
                 else finish()
             }
@@ -147,12 +156,30 @@ class RecordingsActivity : AppCompatActivity() {
         } }
     }
     override fun onPause() { refreshJob?.cancel();super.onPause() }
+    private data class LayoutState(val tab: Tab, val destination: String?, val connected: Boolean, val alarms: Boolean, val narrow: Boolean)
+    private var layoutState: LayoutState? = null
+
     private fun showJobs() {
+        val destination = RecordingLocalFolders.destination(this, detailed = true)
+        val layout = LayoutState(tab, destination, PcRecorder.connected(this),
+            !PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this), narrow)
+        if (layout == layoutState && recordingList?.parent != null && recordingList?.rootView === window.decorView) {
+            val list = recordingList ?: return
+            val selecting = selectedRecordingIds.isNotEmpty()
+            selectedRecordingIds.retainAll(RecordingSchedule.jobs(this).filter(::canDelete).map { it.id }.toSet())
+            refreshRows()
+            if (selecting && selectedRecordingIds.isEmpty() && !list.isInTouchMode) list.requestFocus()
+            updateChecks()
+            if (rows.isEmpty() && !list.isInTouchMode) tabs[tab]?.requestFocus()
+            return
+        }
+        layoutState = layout
         val previousPosition=recordingList?.firstVisiblePosition ?: 0
+        val previousSelection=recordingList?.selectedItemPosition ?: -1
+        val selectedTop=recordingList?.getChildAt(previousSelection-previousPosition)?.top ?: 0
         val previousOffset=recordingList?.getChildAt(0)?.top ?: 0
         val jobs=RecordingSchedule.jobs(this).sortedByDescending { it.start }
         selectedRecordingIds.retainAll(jobs.filter { canDelete(it) }.map { it.id }.toSet())
-        val destination = RecordingLocalFolders.destination(this, detailed = true)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = px(if (narrow) 10 else 22)
@@ -186,24 +213,42 @@ class RecordingsActivity : AppCompatActivity() {
         setup.place(chip("Series", tint=0xff674092.toInt()) { seriesList() },if(narrow) .65f else 1f)
         val toolbar = line()
         tabs.clear()
-        if (selectedRecordingIds.isEmpty()) {
-            Tab.values().forEach { item ->
-                val button = chip(item.title, tab == item) {
-                    if (tab != item) {
-                        tab = item
-                        recordingList = null
-                        showJobs()
-                    } else if (rows.isNotEmpty()) recordingList?.requestFocus()
-                }
-                tabs[item] = button
-                toolbar.place(button, if (narrow) (if(item==Tab.SCHEDULE) 1.35f else 1f) else 0f)
+        Tab.values().forEach { item ->
+            val button = chip(item.title, tab == item) {
+                if (tab != item) {
+                    tab = item
+                    recordingList = null
+                    showJobs()
+                } else if (rows.isNotEmpty()) recordingList?.requestFocus()
             }
-        } else {
-            toolbar.place(chip("Delete selected (${selectedRecordingIds.size})") {
-                confirmDelete(jobs.filter { it.id in selectedRecordingIds })
-            })
-            toolbar.place(chip("Clear selection") { selectedRecordingIds.clear(); showJobs() })
+            tabs[item] = button
+            toolbar.place(button, if (narrow) (if(item==Tab.SCHEDULE) 1.35f else 1f) else 0f)
         }
+        val delete = chip("Delete selected") {
+            confirmDelete(RecordingSchedule.jobs(this).filter { it.id in selectedRecordingIds && canDelete(it) })
+        }
+        val clear = chip("Clear selection") {
+            recordingList?.requestFocus()
+            selectedRecordingIds.clear()
+            updateChecks()
+        }
+        toolbar.place(delete)
+        toolbar.place(clear)
+        // Keep the same ListView and selected child while switching selection mode.
+        updateChecks = {
+            val selecting = selectedRecordingIds.isNotEmpty()
+            tabs.values.forEach { it.visibility = if (selecting) View.GONE else View.VISIBLE }
+            delete.text = "Delete selected (${selectedRecordingIds.size})"
+            delete.visibility = if (selecting) View.VISIBLE else View.GONE
+            clear.visibility = delete.visibility
+            recordingList?.let { current ->
+                for (i in 0 until current.childCount) {
+                    val row = rows.getOrNull(current.firstVisiblePosition + i) ?: continue
+                    current.getChildAt(i).findViewWithTag<TextView>("recording_title")?.text = row.label()
+                }
+            }
+        }
+        updateChecks()
         val status = line()
         val marker = if (destination == null) 0xffffcc82.toInt() else 0xff78edcf.toInt()
         val storage = LinearLayout(this).apply {
@@ -237,7 +282,7 @@ class RecordingsActivity : AppCompatActivity() {
         status.place(chip(if (destination == null) "Other storage" else "TV guide") {
             if (destination == null) chooseRecordingStorage() else openGuide()
         })
-        if (!PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this)) {
+        if (layout.alarms) {
             root.addView(chip("Allow alarms to schedule recordings") {
                 runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
                     .onFailure { Toast.makeText(this,"Enable Alarms & reminders in Android Settings",Toast.LENGTH_LONG).show() }
@@ -250,7 +295,6 @@ class RecordingsActivity : AppCompatActivity() {
             override fun getItemId(position:Int)=position.toLong()
             override fun getView(position:Int,convertView:android.view.View?,parent:android.view.ViewGroup):android.view.View {
                 val row=rows[position]
-                val itemTitle=row.local?.title ?: row.remote!!.optString("title","Recording")
                 val channel=row.local?.channel ?: row.remote!!.optString("channel","")
                 val start=row.local?.start ?: row.remote!!.optLong("start")
                 val state=row.local?.state ?: row.remote!!.optString("state")
@@ -270,7 +314,8 @@ class RecordingsActivity : AppCompatActivity() {
                 }
                 val summary = LinearLayout(this@RecordingsActivity).apply { gravity=android.view.Gravity.CENTER_VERTICAL }
                 summary.place(TextView(this@RecordingsActivity).apply {
-                    text = (if (row.id in selectedRecordingIds) "✓  " else "") + itemTitle
+                    tag = "recording_title"
+                    text = row.label()
                     setTextColor(Color.WHITE)
                     textSize=18f
                     maxLines=2
@@ -303,10 +348,56 @@ class RecordingsActivity : AppCompatActivity() {
         list.divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         list.dividerHeight = px(6)
         list.adapter=listAdapter
+        list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (recordingList === list && list.hasFocus()) lastRowId = rows.getOrNull(position)?.id
+            }
+        }
         list.setOnItemClickListener { _,_,position,_ -> rows.getOrNull(position)?.let { row ->
+            lastRowId = row.id
             if(row.local!=null) { if(selectedRecordingIds.isNotEmpty()) toggleSelection(row.local) else showRecordingActions(row.local) }
             else remoteActions(row.remote!!)
         } }
+        // Handle a remote hold once, including remotes that send repeating OK events.
+        // Never let the matching key-up open the actions dialog or toggle a second time.
+        var heldId: String? = null
+        val hold = Runnable {
+            val id = heldId ?: return@Runnable
+            heldId = null
+            val position = list.selectedItemPosition
+            if (list.hasFocus() && list.hasWindowFocus() && rows.getOrNull(position)?.id == id)
+                list.onItemLongClickListener?.onItemLongClick(list, list.selectedView, position, list.getItemIdAtPosition(position))
+        }
+        list.setOnFocusChangeListener { _, focused ->
+            if (!focused) {
+                heldId = null
+                list.removeCallbacks(hold)
+            }
+        }
+        list.setOnKeyListener { _, key, event ->
+            if (key != android.view.KeyEvent.KEYCODE_DPAD_CENTER && key != android.view.KeyEvent.KEYCODE_ENTER &&
+                key != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return@setOnKeyListener false
+            val pos = list.selectedItemPosition
+            when (event.action) {
+                android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                    list.removeCallbacks(hold)
+                    heldId = rows.getOrNull(pos)?.id
+                    list.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                } else if (event.isLongPress) {
+                    list.removeCallbacks(hold)
+                    hold.run()
+                }
+                android.view.KeyEvent.ACTION_UP -> {
+                    list.removeCallbacks(hold)
+                    val id = heldId
+                    heldId = null
+                    if (!event.isCanceled && id != null && rows.getOrNull(pos)?.id == id)
+                        list.performItemClick(list.selectedView, pos, list.getItemIdAtPosition(pos))
+                }
+            }
+            true
+        }
         list.setOnItemLongClickListener { _,_,position,_ ->
             rows.getOrNull(position)?.local?.let { toggleSelection(it) }
                 ?: Toast.makeText(this,"Tap a computer recording for play, stop or delete",Toast.LENGTH_SHORT).show()
@@ -350,9 +441,14 @@ class RecordingsActivity : AppCompatActivity() {
         root.addView(list,LinearLayout.LayoutParams(-1,0,1f)); setContentView(root)
         recordingList=list
         refreshRows()
-        if (selectedRecordingIds.isEmpty()) tabs[tab]?.requestFocus() else list.requestFocus()
-        lifecycleScope.launch { refreshRemote() }
-        list.setSelectionFromTop(previousPosition.coerceAtMost((rows.size-1).coerceAtLeast(0)),previousOffset)
+        val target = rows.indexOfFirst { it.id == lastRowId }.takeIf { it >= 0 }
+            ?: previousSelection.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
+        if (list.isInTouchMode) {
+            list.setSelectionFromTop(previousPosition.coerceAtMost(rows.lastIndex.coerceAtLeast(0)), previousOffset)
+        } else if (rows.isNotEmpty()) {
+            list.requestFocus()
+            list.setSelectionFromTop(target, if (target == previousSelection) selectedTop else 0)
+        } else tabs[tab]?.requestFocus()
     }
     private fun openGuide() {
         setResult(RESULT_OK)
@@ -585,6 +681,7 @@ class RecordingsActivity : AppCompatActivity() {
                     if(!isFinishing) {
                         progress.dismiss()
                         showJobs()
+                        if (rows.isNotEmpty() && recordingList?.isInTouchMode == false) recordingList?.requestFocus()
                         val deleted=results.count { it.second }
                         if(deleted==jobs.size) Toast.makeText(this@RecordingsActivity,"Deleted $deleted recording(s)",Toast.LENGTH_SHORT).show()
                         else AlertDialog.Builder(this@RecordingsActivity).setTitle("Some recordings could not be deleted")

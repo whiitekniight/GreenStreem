@@ -57,6 +57,9 @@ class AdvancedSettingsActivity : AppCompatActivity() {
         if (::rvOptions.isInitialized) render()
     }
 
+    private val optionLabels = mutableListOf<String>()
+    private var renderedAccent: Int? = null
+
     private fun render() {
         findViewById<android.view.ViewGroup>(android.R.id.content)?.findViewWithTag<android.view.View>("screen_back")?.background = AppearanceTheme.buttonBackground(this)
         findViewById<TextView>(R.id.tvPlaylistSettingsTitle)?.apply {
@@ -90,9 +93,22 @@ class AdvancedSettingsActivity : AppCompatActivity() {
                 }
             }
         }
-        rvOptions.adapter = SimpleSettingsAdapter(labels) { selection ->
-            val idx = labels.indexOf(selection)
-            if (idx == -1) return@SimpleSettingsAdapter
+        val accent = AppearanceTheme.accentColor(this)
+        val themeChanged = accent != renderedAccent
+        renderedAccent = accent
+        val adapter = rvOptions.adapter
+        if (adapter != null && labels.size == optionLabels.size) {
+            labels.forEachIndexed { index, label ->
+                if (themeChanged || optionLabels[index] != label) {
+                    optionLabels[index] = label
+                    adapter.notifyItemChanged(index, "option")
+                }
+            }
+            return
+        }
+        optionLabels.clear()
+        optionLabels.addAll(labels)
+        rvOptions.adapter = SimpleSettingsAdapter(optionLabels, true) { idx ->
             when (val spec = specs[idx]) {
                 is Spec.ProInfo -> showProDialog()
                 is Spec.Toggle -> {

@@ -1,6 +1,7 @@
 package com.example.greenstreem
 
 import android.view.View
+import androidx.core.view.doOnPreDraw
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
@@ -16,6 +17,13 @@ internal object ScreenBack {
         background = AppearanceTheme.buttonBackground(activity)
         setOnClickListener { activity.onBackPressedDispatcher.onBackPressed() }
         contentDescription = "Back to previous screen"
+        // Let the page pick its initial D-pad target before making Back reachable.
+        isFocusable = false
+        doOnPreDraw {
+            val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            if (!isInTouchMode && !content.hasFocus()) content.requestFocus(View.FOCUS_FORWARD)
+            isFocusable = true
+        }
     }
     fun install(activity: AppCompatActivity) {
         val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
