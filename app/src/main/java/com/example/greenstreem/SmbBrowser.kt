@@ -39,6 +39,15 @@ object SmbBrowser {
         if (!target.exists()) target.mkdirs()
     }
 
+    fun ensureRecordingFolder(server:String,user:String,password:String,share:String,parent:String,name:String) {
+        require(NasStep.validFolder(name))
+        val ctx=context(user,password)
+        val path=directoryUrl(server,share,join(parent,name))
+        SmbFile(path,ctx).use { target ->
+            if (!target.exists()) target.mkdir() else check(target.isDirectory)
+        }
+    }
+
     fun openOutputStream(
         server: String,
         username: String,

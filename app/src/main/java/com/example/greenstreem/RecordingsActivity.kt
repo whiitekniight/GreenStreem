@@ -457,7 +457,7 @@ class RecordingsActivity : AppCompatActivity() {
         val media=CastSupport.Media("",job.optString("title","Recording"),relay=CastSupport.Relay("recording.ts",job.optLong("bytes"),remoteUrl="${PcRecorder.address(this)}/v1/jobs/${job.getString("id")}/content",headers=mapOf("Authorization" to "Bearer ${PcRecorder.token(this)}")))
         setContentView(casting.wrapPlayer(view,{ media.copy(position=CastSupport.position(player)) }) { player?.pause() });ScreenBack.install(this)
     }
-    private fun chooseBuiltInStorage() {
+    internal fun chooseBuiltInStorage() {
         lifecycleScope.launch {
             val targets=withContext(Dispatchers.IO) { RecordingLocalFolders.available(this@RecordingsActivity) }
             if(isFinishing)return@launch

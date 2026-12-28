@@ -17,6 +17,7 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
     private var user = ""
     private var pass = ""
     private var path = ""
+    private var folderName = "Recordings"
     private var usb = false
     private var previous = ""
     private fun page(title: String, hint: String, content: LinearLayout.() -> Unit) {
@@ -46,16 +47,17 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
     private fun LinearLayout.option(text: String, color: Int = if(usb) 0xff116659.toInt() else 0xff344fa8.toInt(), click: () -> Unit) {
         addView(a.chip(text, tint=color, action=click), LinearLayout.LayoutParams(-1,-2).apply { topMargin=px(6) })
     }
-    private fun <T> waitFor(message: String, work: () -> T, retry: () -> Unit, success: (T) -> Unit) {
+    private fun <T> waitFor(message: String, work: () -> T, retry: () -> Unit, step: NasStep?=null, success: (T) -> Unit) {
         page("Checking storage",message) {}
         val current = dialog
         a.lifecycleScope.launch {
             val result=withContext(Dispatchers.IO) { runCatching(work) }
             if (current !== dialog || current?.isShowing != true) return@launch
             result.onSuccess(success).onFailure {
-                page("Couldn't use this folder", if (usb) "Check that the drive is connected and writable." else
-                    "Check the NAS address, shared folder and login. Make sure file sharing (SMB) is on and your login can create and delete files.") {
+                val (title,hint)=step?.problem(it) ?: ("Couldn't use this drive" to "Check that the drive is connected and writable.")
+                page(title,hint) {
                     option(if(usb) "Check again" else "Check details",click=retry)
+                    if (!usb) alternatives()
                 }
             }
         }
@@ -109,12 +111,12 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
         }
     }
     private fun credentials() {
-        page("Record to NAS  ·  1 of 3","Connect to the same network as your NAS. Enter its local address and NAS login. Leave the folder blank to browse.") {
+        page("Record to NAS  ·  Sign in","Use your NAS login. Leave the last field blank to browse, or enter an existing share such as video. You can name a new folder next.") {
             val server=field("NAS address  ·  192.168.1.100 or MyNAS",host)
-            val name=field("NAS username",user)
+            val name=field("Account username on the NAS",user)
             val password=field("NAS password",pass,true)
-            val share=field("Optional folder  ·  video/Recordings",path)
-            option("Find folders") {
+            val share=field("Optional shared folder  ·  video",path)
+            option("Continue") {
                 host=server.text.toString().trim().removePrefix("smb://").trim('/')
                 user=name.text.toString().trim()
                 pass=password.text.toString()
@@ -123,35 +125,71 @@ internal class RecordingSetup(private val a: RecordingsActivity, private val don
                     !host.matches(Regex("[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*")) -> server.error="Enter just the NAS name or IP address"
                     user.isBlank() -> name.error="Enter your NAS username"
                     path.isNotEmpty() && path.split('/').any { !valid(it) } -> share.error="Use a shared folder like video/Recordings"
-                    else -> browse(path)
+                    path.isBlank() -> browse("")
+                    else -> chooseName(path)
                 }
             }
         }
+    }
+    private fun LinearLayout.alternatives() {
+        option("Record to USB instead",0xff116659.toInt()) { dialog?.dismiss(); RecordingSetup(a,done).start(true) }
+        if(!PcRecorder.enabled(a)) option("Choose device storage",0xff343c50.toInt()) { dialog?.dismiss(); a.chooseBuiltInStorage() }
     }
     private fun valid(s:String) = s.isNotBlank() && s!="." && s!=".." && s.none { it in "?#%/\\:" }
     private fun browse(location: String) {
         val share=location.substringBefore('/').ifEmpty { null }
         val folder=location.substringAfter('/',"")
-        waitFor("Finding folders on $host…",{ SmbBrowser.listFolders(host,user,pass,share,folder).filter { valid(it.name) } },::credentials) { entries ->
-            page("Record to NAS  ·  2 of 3",if (share==null) "Choose a shared folder on $host." else "$host/$location\nChoose this folder or open a subfolder.") {
-                if (share!=null) option("Use this folder",0xff116659.toInt()) {
-                    page("Record to NAS  ·  3 of 3","$host/$location\n\n"+summary()+"\n\nGreenStreem will write and remove a temporary test file. Keep this device and the NAS awake when recording.") {
-                        option("Test and use this folder") {
-                            waitFor("Checking write access…",{ SmbBrowser.testRecordingFolder(host,user,pass,share,folder) },::credentials) {
-                                val id=java.util.UUID.randomUUID().toString()
-                                RecordingLocalFolders.network(a,id).edit().putString(DownloadPrefs.KEY_SMB_SERVER,host)
-                                    .putString(DownloadPrefs.KEY_SMB_SHARE,share).putString(DownloadPrefs.KEY_SMB_FOLDER,folder)
-                                    .putString(DownloadPrefs.KEY_SMB_USERNAME,user).putString(DownloadPrefs.KEY_SMB_PASSWORD,pass).apply()
-                                save(id=id)
-                            }
-                        }
-                        option("Choose another folder") { browse(location) }
-                    }
+        waitFor("Finding folders on $host…",{ SmbBrowser.listFolders(host,user,pass,share,folder).filter { valid(it.name) } },::credentials, if(share==null) NasStep.SHARES else NasStep.FOLDERS) { entries ->
+            if (share==null && entries.isEmpty()) {
+                page("No shared folders listed","Enter the name of an existing share. If your NAS has none, its owner must enable a shared folder with write access first.") {
+                    option("Enter shared folder") { credentials() }
+                    alternatives()
                 }
+                return@waitFor
+            }
+            page("Record to NAS  ·  Choose a location",if (share==null) "Pick a shared folder you can save to. You’ll name your recording folder next." else "$host/$location\nUse this folder or open a subfolder.") {
+                if (share!=null) option("Use this location",0xff116659.toInt()) { chooseName(location) }
+                entries.forEach { entry -> option(entry.name+"  ›") {
+                    if(share==null) chooseName(entry.name) else browse("$location/"+entry.name)
+                } }
                 if (share!=null) option("Go up one folder",0xff343c50.toInt()) { browse(location.substringBeforeLast('/',"")) }
                 option("Edit NAS details",0xff343c50.toInt()) { credentials() }
-                entries.forEach { entry -> option(entry.name+"  ›") { browse((location+"/"+entry.name).trim('/')) } }
             }
+        }
+    }
+
+    private fun chooseName(location:String) {
+        val share=location.substringBefore('/')
+        val parent=location.substringAfter('/',"")
+        page("Record to NAS  ·  Name your folder","Inside $host/$location\nKeep Recordings or type a name. GreenStreem will create the folder if needed and test it before switching.\n\n"+summary()) {
+            val name=field("Folder name",folderName)
+            option("Create or use folder",0xff116659.toInt()) {
+                val chosen=name.text.toString().trim()
+                when {
+                    !NasStep.validFolder(chosen) -> name.error="Use a single folder name, like My Shows"
+                    else -> {
+                        folderName=chosen
+                        val dest=DownloadPrefs.joinPath(parent,chosen)
+                        waitFor("Opening $location/$chosen…",{
+                            SmbBrowser.ensureRecordingFolder(host,user,pass,share,parent,chosen)
+                        },::credentials,NasStep.CREATE) { testAndSave(share,dest) }
+                    }
+                }
+            }
+            option("Use $location directly") { testAndSave(share,parent) }
+            option("Browse existing folders") { browse(location) }
+            option("Choose another share") { browse("") }
+            option("Edit NAS details",0xff343c50.toInt()) { credentials() }
+        }
+    }
+
+    private fun testAndSave(share:String,folder:String) {
+        waitFor("Testing a temporary file…",{ SmbBrowser.testRecordingFolder(host,user,pass,share,folder) },::credentials,NasStep.WRITE) {
+            val id=java.util.UUID.randomUUID().toString()
+            RecordingLocalFolders.network(a,id).edit().putString(DownloadPrefs.KEY_SMB_SERVER,host)
+                .putString(DownloadPrefs.KEY_SMB_SHARE,share).putString(DownloadPrefs.KEY_SMB_FOLDER,folder)
+                .putString(DownloadPrefs.KEY_SMB_USERNAME,user).putString(DownloadPrefs.KEY_SMB_PASSWORD,pass).apply()
+            save(id=id)
         }
     }
 }
