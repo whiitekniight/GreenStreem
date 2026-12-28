@@ -1,6 +1,6 @@
 {
-  "versionCode": 145,
-  "versionName": "1.10.9",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/cd1be51584e1179ee256cd752645ba76ca297ff3/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Larger TV preview, clearer guide timing and better focus on the playing channel in Favorites. Browse one row of posters with scrolling titles. Series open on Season 1 with My List on the episode screen. Back restores your place in Settings."
+  "versionCode": 146,
+  "versionName": "1.10.10",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/2c75f729b3894e815c461c50cee410196359350a/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Guided NAS and USB setup, series recording from the TV guide, and show folders with episode numbers and titles when available. Hold OK to select saved recordings, then press Right for Delete selected. Focus stays on your row. Everyone starts with the new blue-to-purple GreenStreem theme. Change it anytime in Settings under Appearance."
 }
