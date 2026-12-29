@@ -740,6 +740,13 @@ class MainActivity : FragmentActivity() {
                 isRvContentScrolling = newState != RecyclerView.SCROLL_STATE_IDLE
                 if (!isRvContentScrolling) {
                     flushPendingEpgUiUpdates()
+                    if (currentMode == ContentMode.LIVE_TV && recyclerView.adapter === epgAdapter) {
+                        (recyclerView.layoutManager as? LinearLayoutManager)?.let { layout ->
+                            val start = layout.findFirstVisibleItemPosition()
+                            val end = layout.findLastVisibleItemPosition()
+                            if (start >= 0 && end >= start) preloadNearRow((start + end) / 2)
+                        }
+                    }
                 }
             }
         })
@@ -3905,9 +3912,8 @@ class MainActivity : FragmentActivity() {
                 if (openingGuide && currentState == UiState.EPG_GRID && currentLiveChannelIndex >= 0) {
                     focusEpgRowAt(currentLiveChannelIndex)
                 }
-                hydrateEpgCacheFromDisk(sortedChannels)
+                loadGroupGuide(sortedChannels, generation)
                 if (generation != contentFetchGeneration) return@launch
-                enqueueInitialEpgForChannels(sortedChannels)
                 maybeRunPendingEpgRefresh()
                 refreshRecentChannelsRow()
             }
@@ -3935,9 +3941,8 @@ class MainActivity : FragmentActivity() {
                 if (openingGuide && currentState == UiState.EPG_GRID && currentLiveChannelIndex >= 0) {
                     focusEpgRowAt(currentLiveChannelIndex)
                 }
-                hydrateEpgCacheFromDisk(channels)
+                loadGroupGuide(channels, generation)
                 if (generation != contentFetchGeneration) return@launch
-                enqueueInitialEpgForChannels(channels)
                 maybeRunPendingEpgRefresh()
                 refreshRecentChannelsRow()
             }
@@ -4116,17 +4121,9 @@ class MainActivity : FragmentActivity() {
             }
             currentLiveChannelIndex = sortedChannels.indexOfFirst { it.id == currentChannel?.id }
             epgAdapter.setData(sortedChannels, epgCacheByStreamId)
-            hydrateEpgCacheFromDisk(sortedChannels)
+            loadGroupGuide(sortedChannels, generation)
             if (generation != contentFetchGeneration) return@launch
-            enqueueInitialEpgForChannels(sortedChannels)
             maybeRunPendingEpgRefresh()
-            // Paint cached EPG immediately so rows fill instantly while network refresh runs.
-            sortedChannels.forEach { ch ->
-                val cached = epgCacheByStreamId[ch.id.toInt()]
-                if (!cached.isNullOrEmpty()) {
-                    setEpgDataBuffered(ch.id.toInt(), cached.orEmpty())
-                }
-            }
             val playingIdx = sortedChannels.indexOfFirst { it.id == currentChannel?.id }
             currentChannel
                 ?.takeIf { playingIdx in sortedChannels.indices }
@@ -4288,6 +4285,8 @@ class MainActivity : FragmentActivity() {
 
         lifecycleScope.launch {
             if (clearRequested) {
+                guideWarmup?.cancel()
+                guideLookahead?.cancel()
                 resetEpgFetchQueue(cancelInFlight = true)
                 withContext(Dispatchers.IO) {
                     db.epgCacheDao().clearAll()
@@ -4328,36 +4327,79 @@ class MainActivity : FragmentActivity() {
         ).joinToString("|")
     }
 
-    private fun enqueueInitialEpgForChannels(channels: List<Channel>) {
-        if (!pendingEpgRefresh) {
-            prioritizeEpgForChannels(channels)
+    private var guideWarmup: Job? = null
+    private var guideLookahead: Job? = null
+    private var cachePrunedAt = 0L
+
+    private fun guideAnchor(channels: List<Channel>): Int =
+        channels.indexOfFirst { it.id == currentChannel?.id }.takeIf { it >= 0 }
+            ?: getLiveFocusedRowPositionForCategory(currentLiveCategoryId.orEmpty()).takeIf { it in channels.indices }
+            ?: epgAdapter.focusedRowPosition.takeIf { it in channels.indices } ?: 0
+
+    private suspend fun loadGroupGuide(channels: List<Channel>, generation: Int) {
+        guideWarmup?.cancel()
+        guideLookahead?.cancel()
+        if (channels.isEmpty()) return
+        clearEpgCacheIfRequested()
+        if (generation != contentFetchGeneration) return
+        val first = GuideLoadOrder.nearby(channels.size, guideAnchor(channels)).map(channels::get)
+        hydrateEpgCacheFromDisk(first, generation)
+        if (generation != contentFetchGeneration) return
+        val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
+        val force = !pendingEpgRefresh && (prefs.getBoolean(KEY_EPG_UPDATE_IN_PROGRESS, false) ||
+            prefs.getBoolean(KEY_EPG_FORCE_REFRESH_NOW, false))
+        if (!pendingEpgRefresh) promoteGuideRows(first, force)
+        // Release the caller to position the guide before working on offscreen rows.
+        guideWarmup = lifecycleScope.launch {
+            kotlinx.coroutines.yield()
+            if (!shouldUseOnlySecondaryEpg()) launch { hydrateMissingRowsFromSecondaryIndex(first, generation) }
+            val now = System.currentTimeMillis()
+            if (now - cachePrunedAt > 3_600_000L) {
+                cachePrunedAt = now
+                db.epgCacheDao().deleteOlderThan(now - epgDiskCacheTtlMs)
+            }
+            val seen = first.mapTo(hashSetOf()) { it.id }
+            for (chunk in channels.asSequence().filter { seen.add(it.id) }.chunked(GuideLoadOrder.BACKGROUND_BATCH)) {
+                if (generation != contentFetchGeneration) return@launch
+                hydrateEpgCacheFromDisk(chunk, generation)
+                if (generation != contentFetchGeneration) return@launch
+                chunk.forEach { channel ->
+                    if (force || !epgCacheByStreamId[channel.id.toInt()].hasCurrentGuideWindowListings()) {
+                        fetchRowEpg(channel, forceRefresh = force)
+                    }
+                }
+                kotlinx.coroutines.yield()
+            }
+            if (!shouldUseOnlySecondaryEpg()) {
+                val front = first.mapTo(hashSetOf()) { it.id }
+                hydrateMissingRowsFromSecondaryIndex(channels.filterNot { it.id in front }, generation)
+            }
         }
     }
 
-    private fun prioritizeEpgForChannels(channels: List<Channel>) {
-        if (channels.isEmpty()) return
-        val anchorIndex = channels.indexOfFirst { it.id == currentChannel?.id }
-            .takeIf { it >= 0 }
-            ?: epgAdapter.focusedRowPosition.takeIf { it in channels.indices }
-            ?: 0
-        val ordered = ArrayList<Channel>(channels.size)
-        ordered.add(channels[anchorIndex])
-        var delta = 1
-        while (ordered.size < channels.size) {
-            val down = anchorIndex + delta
-            if (down < channels.size) ordered.add(channels[down])
-            val up = anchorIndex - delta
-            if (up >= 0) ordered.add(channels[up])
-            delta++
-        }
-        val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
-        val forceRefresh = prefs.getBoolean(KEY_EPG_UPDATE_IN_PROGRESS, false) ||
-            prefs.getBoolean(KEY_EPG_FORCE_REFRESH_NOW, false)
-        ordered.asReversed().forEach { channel ->
-            fetchRowEpg(channel, forceRefresh = forceRefresh, highPriority = true)
+    private fun promoteGuideRows(channels: List<Channel>, force: Boolean = false) {
+        channels.asReversed().forEach { channel ->
+            if (force || !epgCacheByStreamId[channel.id.toInt()].hasCurrentGuideWindowListings()) {
+                fetchRowEpg(channel, forceRefresh = force, highPriority = true)
+            }
         }
         processEpgFetchQueue()
     }
+
+    private fun preloadNearRow(position: Int) {
+        val group = currentLiveChannels
+        if (position !in group.indices || pendingEpgRefresh) return
+        val generation = contentFetchGeneration
+        guideLookahead?.cancel()
+        guideLookahead = lifecycleScope.launch {
+            delay(120)
+            if (generation != contentFetchGeneration || group !== currentLiveChannels || isRvContentScrolling) return@launch
+            val nearby = GuideLoadOrder.nearby(group.size, position).map(group::get)
+            hydrateEpgCacheFromDisk(nearby, generation)
+            if (generation == contentFetchGeneration && group === currentLiveChannels) promoteGuideRows(nearby)
+        }
+    }
+
 
     private fun resetEpgFetchQueue(cancelInFlight: Boolean) {
         if (cancelInFlight) {
@@ -4418,29 +4460,6 @@ class MainActivity : FragmentActivity() {
             epgFetchQueue.addLast(channel to forceRefresh)
         }
         if (!highPriority) processEpgFetchQueue()
-    }
-
-    private fun enqueueEpgForChannels(channels: List<Channel>, forceRefresh: Boolean = false) {
-        if (channels.isEmpty()) return
-        val anchorIndex = channels.indexOfFirst { it.id == currentChannel?.id }
-            .takeIf { it >= 0 }
-            ?: epgAdapter.focusedRowPosition.takeIf { it in channels.indices }
-            ?: 0
-        if (shouldUseOnlySecondaryEpg()) {
-            enqueueEpgWindowForChannels(channels, anchorIndex, forceRefresh)
-            return
-        }
-        val ordered = ArrayList<Channel>(channels.size)
-        ordered.add(channels[anchorIndex])
-        var delta = 1
-        while (ordered.size < channels.size) {
-            val down = anchorIndex + delta
-            if (down < channels.size) ordered.add(channels[down])
-            val up = anchorIndex - delta
-            if (up >= 0) ordered.add(channels[up])
-            delta++
-        }
-        ordered.forEach { fetchRowEpg(it, forceRefresh) }
     }
 
     private fun enqueueEpgWindowForChannels(
@@ -4622,6 +4641,7 @@ class MainActivity : FragmentActivity() {
             currentState == UiState.EPG_GRID &&
             (isRvContentScrolling || now < epgUiSuppressUntilMs)
         if (!shouldDefer) {
+            pendingEpgUiUpdates.remove(streamId)
             epgAdapter.setEpgData(streamId, listings)
             refreshLiveProgramInfoIfCurrent(streamId, listings)
             return
@@ -4691,14 +4711,8 @@ class MainActivity : FragmentActivity() {
             currentLiveChannels = sortedChannels
             currentLiveChannelIndex = sortedChannels.indexOfFirst { it.id == currentChannel?.id }
             epgAdapter.setData(sortedChannels, epgCacheByStreamId)
-            hydrateEpgCacheFromDisk(sortedChannels)
+            loadGroupGuide(sortedChannels, generation)
             if (generation != contentFetchGeneration) return@launch
-            sortedChannels.forEach { ch ->
-                val cached = epgCacheByStreamId[ch.id.toInt()]
-                if (!cached.isNullOrEmpty()) {
-                    setEpgDataBuffered(ch.id.toInt(), cached.orEmpty())
-                }
-            }
             val playingIdx = sortedChannels.indexOfFirst { it.id == currentChannel?.id }
             val lastPlayedIdx = if (categoryId == prefs.getString("last_category_id", "")) {
                 sortedChannels.indexOfFirst { it.id == lastChanId }
@@ -4732,7 +4746,6 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
-            enqueueInitialEpgForChannels(sortedChannels)
             refreshRecentChannelsRow()
             maybeRunPendingEpgRefresh()
         }
@@ -4742,9 +4755,7 @@ class MainActivity : FragmentActivity() {
         if (currentMode != ContentMode.LIVE_TV) return
         if (currentState == UiState.EPG_GRID && (guideBrowseStartMs != null || rvContent.hasFocus())) return
         val channel = currentChannel?.takeIf { it.id.toInt() == streamId }
-            ?: currentLiveChannels.firstOrNull { it.id.toInt() == streamId }
             ?: return
-        if (currentChannel?.id != channel.id) return
         val now = System.currentTimeMillis() / 1000
         val currentlyAiring = listings.firstOrNull { listing ->
             now >= listing.startTimestamp && now < listing.stopTimestamp
@@ -4789,38 +4800,32 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private suspend fun hydrateEpgCacheFromDisk(channels: List<Channel>) {
-        clearEpgCacheIfRequested()
-        if (channels.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val cutoff = now - epgDiskCacheTtlMs
-        val ids = channels.map { it.id.toInt() }.distinct()
-        val entries = withContext(Dispatchers.IO) {
-            db.epgCacheDao().deleteOlderThan(cutoff)
-            ids.chunked(400).flatMap { chunk ->
-                db.epgCacheDao().getByStreamIds(chunk)
-            }.filter { it.updatedAtMs >= cutoff }.map { entry ->
+    private suspend fun readGuideBatch(ids: List<Int>): List<Pair<Int, List<XtreamEpgListing>>> {
+        if (ids.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            val cutoff = System.currentTimeMillis() - epgDiskCacheTtlMs
+            db.epgCacheDao().getByStreamIds(ids).filter { it.updatedAtMs >= cutoff }.map { entry ->
                 entry.streamId to parseEpgListingsJson(entry.listingsJson)
             }
         }
-        val hydratedIds = mutableSetOf<Int>()
-        entries.forEach { (streamId, parsed) ->
-            if (parsed.isNotEmpty()) {
-                epgCacheByStreamId[streamId] = parsed
-                setEpgDataBuffered(streamId, parsed)
-            }
-            if (parsed.hasCurrentGuideWindowListings()) {
-                hydratedIds.add(streamId)
-            }
-        }
-        lifecycleScope.launch {
-            hydrateMissingRowsFromSecondaryIndex(channels, hydratedIds)
+    }
+
+    private suspend fun hydrateEpgCacheFromDisk(channels: List<Channel>, generation: Int) {
+        val ids = channels.map { it.id.toInt() }.distinct()
+            .filterNot { epgCacheByStreamId[it].hasCurrentGuideWindowListings() }
+        val entries = readGuideBatch(ids)
+        if (generation != contentFetchGeneration) return
+        for ((id, parsed) in entries) {
+            if (parsed.isEmpty() || epgCacheByStreamId[id].hasCurrentGuideWindowListings()) continue
+            epgCacheByStreamId[id] = parsed
+            setEpgDataBuffered(id, parsed)
         }
     }
 
+
     private suspend fun hydrateMissingRowsFromSecondaryIndex(
         channels: List<Channel>,
-        hydratedIds: Set<Int>
+        generation: Int
     ) {
         if (!ProEntitlement.isProUnlocked(this)) return
         val prefs = getSharedPreferences("iptv_prefs", Context.MODE_PRIVATE)
@@ -4831,7 +4836,8 @@ class MainActivity : FragmentActivity() {
 
         channels.forEach { channel ->
             val streamId = channel.id.toInt()
-            if (streamId in hydratedIds || epgCacheByStreamId[streamId].hasCurrentGuideWindowListings()) return@forEach
+            if (generation != contentFetchGeneration) return
+            if (epgCacheByStreamId[streamId].hasCurrentGuideWindowListings()) return@forEach
             val cachedSecondary = SecondaryEpgProvider.getCachedListingsForChannelCandidates(
                 this,
                 secondaryLookupCandidates(channel)
@@ -4839,7 +4845,8 @@ class MainActivity : FragmentActivity() {
             val secondary = cachedSecondary.ifEmpty {
                 applySecondaryEpgFallback(channel, emptyList())
             }
-            if (secondary.isNotEmpty()) {
+            if (generation != contentFetchGeneration) return
+            if (secondary.isNotEmpty() && !epgCacheByStreamId[streamId].hasCurrentGuideWindowListings()) {
                 cacheEpg(streamId, secondary)
                 setEpgDataBuffered(streamId, secondary)
             }
@@ -7198,13 +7205,7 @@ class MainActivity : FragmentActivity() {
         epgAdapter.focusedRowPosition = targetPos
         lastGridPosition = targetPos
         scheduleLiveFocusedRowSave(targetPos)
-        if (shouldUseOnlySecondaryEpg() && currentLiveChannels.isNotEmpty()) {
-            enqueueEpgWindowForChannels(
-                channels = currentLiveChannels,
-                anchorIndex = targetPos,
-                clearPending = true
-            )
-        }
+        preloadNearRow(targetPos)
 
         // Scroll and focus in ONE post to avoid focus jumping between two separate async calls
         rvContent.post {
@@ -7998,10 +7999,9 @@ class MainActivity : FragmentActivity() {
         suppressBackToCategoriesUntilMs = 0L
         lastBackPressTs = 0L
         updateUiState(UiState.EPG_GRID)
-        // A restore can reopen playback before the category load finishes. In that race the
-        // initial guide enqueue may be skipped, so always hydrate missing rows when the user
-        // returns to the live guide. Cached rows exit quickly inside fetchRowEpg().
-        enqueueEpgForChannels(currentLiveChannels)
+        // A restore can reopen playback before the category finishes loading.
+        // Prioritize missing rows around the playing channel on return.
+        preloadNearRow(guideAnchor(currentLiveChannels))
         maybeRunPendingEpgRefresh()
         rvContent.postDelayed({
             if (currentState == UiState.EPG_GRID) {
@@ -8061,7 +8061,12 @@ class MainActivity : FragmentActivity() {
         epgAdapter.setData(listOf(savedChannel))
         epgAdapter.setCurrentPlayingChannelId(savedChannel.id)
         epgAdapter.focusedRowPosition = 0
-        lifecycleScope.launch { hydrateEpgCacheFromDisk(listOf(savedChannel)) }
+        lifecycleScope.launch {
+            val generation = contentFetchGeneration
+            clearEpgCacheIfRequested()
+            hydrateEpgCacheFromDisk(listOf(savedChannel), generation)
+            hydrateMissingRowsFromSecondaryIndex(listOf(savedChannel), generation)
+        }
         rvContent.post { focusEpgRowAt(0) }
     }
 

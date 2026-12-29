@@ -37,6 +37,7 @@ class EpgRowAdapter(
         recordingMarkers=value
         notifyItemRangeChanged(0,itemCount,"RECORDINGS")
     }
+    private var positionByStreamId = emptyMap<Int, Int>()
     private var channels: List<Channel> = emptyList()
     private val channelPrograms = mutableMapOf<Int, List<XtreamEpgListing>>()
     private val deferredFocusedRowUpdates = mutableSetOf<Int>()
@@ -97,6 +98,7 @@ class EpgRowAdapter(
         }
         deferredFocusedRowUpdates.clear()
         this.channels = newChannels
+        positionByStreamId = newChannels.indices.reversed().associateBy { newChannels[it].id.toInt() }
         focusedRowPosition = previouslyFocusedChannelId
             ?.let { channelId -> newChannels.indexOfFirst { it.id == channelId } }
             ?.takeIf { it != RecyclerView.NO_POSITION }
@@ -180,7 +182,7 @@ class EpgRowAdapter(
         if (existing == listings) return
 
         channelPrograms[streamId] = listings
-        val pos = channels.indexOfFirst { it.id.toInt() == streamId }
+        val pos = positionByStreamId[streamId] ?: -1
         if (pos != -1) {
             // Do not leave the focused/playing row on its initial placeholder.
             // Later changes still wait until focus moves so live refreshes cannot
