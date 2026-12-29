@@ -1,6 +1,6 @@
 {
-  "versionCode": 147,
-  "versionName": "1.10.11",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/39282f074c6462cdeb5c255992d8fad0f8cd930e/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "The live TV guide on phones and tablets now moves the time marker with the clock and keeps your place while you scroll. For Windows and Linux setup instructions, open Recordings \u2192 Advanced \u2192 Record with a computer."
+  "versionCode": 148,
+  "versionName": "1.10.12",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/3224433eac48a51a5f9362f03654561609d7e976/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "The live TV guide opens faster. Saved listings near your channel appear first while the rest of the guide loads in the background."
 }
