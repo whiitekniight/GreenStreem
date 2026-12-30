@@ -2747,6 +2747,17 @@ class MainActivity : FragmentActivity() {
         recordingsLauncher?.launch(Intent(this, RecordingsActivity::class.java).putExtra("choose_storage", chooseStorage).putExtra("series",series))
     }
 
+    // Keep the player task alive while Android handles permissions or APK installation.
+    internal fun launchUpdateScreen(intent: Intent) {
+        try {
+            launchInternalActivity(intent)
+        } catch (error: Exception) {
+            suppressExitOnUserLeaveHint = false
+            restoreVolumeAfterInternalActivity()
+            throw error
+        }
+    }
+
     private fun launchInternalActivity(intent: Intent) {
         suppressExitOnUserLeaveHint = true
         muteForInternalActivity()
