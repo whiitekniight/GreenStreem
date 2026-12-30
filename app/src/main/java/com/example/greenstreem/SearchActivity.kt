@@ -31,14 +31,14 @@ import com.bumptech.glide.Glide
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.graphics.Color
+import android.content.res.ColorStateList
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import retrofit2.Call
-import retrofit2.Callback
-import retrofit2.Response
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.URL
 import kotlin.coroutines.coroutineContext
 import java.util.Locale
@@ -50,38 +50,29 @@ class SearchActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences("iptv_prefs", MODE_PRIVATE) }
     private val db by lazy { AppDatabase.getDatabase(this) }
     
-    private var allChannels: List<Channel> = emptyList()
-    private var allMovies: List<XtreamVodStream> = emptyList()
-    private var allSeries: List<XtreamSeries> = emptyList()
-    private var allPrograms: List<ProgramSearchResult> = emptyList()
-    private var m3uLibraryLoad: Job? = null
-    private var resultSearch: Job? = null
-    private var m3uLibrary = M3uLibrarySearchResults(emptyList(), emptyList())
+    private val live = SearchSection<Channel>(SearchType.LIVE)
+    private val movies = SearchSection<XtreamVodStream>(SearchType.MOVIES)
+    private val series = SearchSection<XtreamSeries>(SearchType.SERIES)
+    private val programs = SearchSection<ProgramSearchResult>(SearchType.PROGRAMS)
+    private val sections = listOf(live, programs, movies, series)
+    private val seed by lazy { SearchSeed.take(intent) }
+    private val loads = mutableMapOf<SearchType, Job>()
+    private val scans = mutableMapOf<SearchType, Job>()
+    private var selectedType: SearchType? = null
+    private val filters = linkedMapOf<SearchType?, TextView>()
+    private var focusWhenReady = false
+    private var hasActiveSearch = false
+    private var lastSearchQuery = ""
+    private var pendingFocusPosition = RecyclerView.NO_POSITION
     private var recentQueries: MutableList<String> = mutableListOf()
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
-    private var dataRefreshRunnable: Runnable? = null
-    private var categoryFallbackRunnable: Runnable? = null
-    private var movieCategoryFetchStarted = false
-    private var seriesCategoryFetchStarted = false
-    private var hasActiveSearch = false
-    private var lastSearchQuery: String = ""
-    private var pendingFocusPosition: Int = RecyclerView.NO_POSITION
     private val gson = Gson()
-    private val searchCalls = mutableSetOf<Call<*>>()
-    private var searchActivityStopped = false
 
-    private data class ProgramSearchResult(
-        val channel: Channel,
-        val title: String
-    )
+    private data class ProgramSearchResult(val channel: Channel, val title: String)
 
-    private data class M3uLibrarySearchResults(
-        val movies: List<XtreamVodStream>,
-        val series: List<XtreamSeries>
-    )
-
-    private val searchAdapter = GlobalSearchAdapter(
+    private val searchAdapter by lazy { GlobalSearchAdapter(
+        style = style,
         onRecentClick = { query ->
             etSearch.setText(query)
             etSearch.setSelection(query.length)
@@ -98,7 +89,7 @@ class SearchActivity : AppCompatActivity() {
         onSeriesClick = { series -> openSeries(series) },
         onSeriesLongClick = { series -> showSeriesActions(series) },
         onItemDpad = { position, keyCode -> moveSearchFocus(position, keyCode) }
-    )
+    ) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,20 +98,24 @@ class SearchActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.etSearch)
         rvResults = findViewById(R.id.rvSearchResults)
         
+        selectedType = savedInstanceState?.getString("search_filter")?.let { name ->
+            SearchType.entries.firstOrNull { it.name == name }
+        }
         val widthDp = resources.configuration.screenWidthDp
         val spanCount = if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) 6
         else ((widthDp - 80) / 125).coerceIn(2, 6)
         searchAdapter.spanCount = spanCount
+        searchAdapter.liveColumns = if (widthDp >= 700 && spanCount % 2 == 0) 2 else 1
         val layoutManager = GridLayoutManager(this, spanCount)
         layoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int {
                 return when (searchAdapter.getItemViewType(position)) {
                     GlobalSearchAdapter.TYPE_HEADER,
                     GlobalSearchAdapter.TYPE_RECENT_QUERY,
-                    GlobalSearchAdapter.TYPE_RECENT_CLEAR,
+                    GlobalSearchAdapter.TYPE_RECENT_CLEAR -> layoutManager.spanCount
                     GlobalSearchAdapter.TYPE_CHANNEL,
-                    GlobalSearchAdapter.TYPE_PROGRAM -> layoutManager.spanCount
+                    GlobalSearchAdapter.TYPE_PROGRAM -> layoutManager.spanCount / searchAdapter.liveColumns
                     else -> 1
                 }
             }
@@ -146,7 +141,7 @@ class SearchActivity : AppCompatActivity() {
 
         recentQueries = loadRecentQueries().toMutableList()
         searchAdapter.setRecentQueries(recentQueries)
-        fetchAllData()
+        setupSearchPanel()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -174,296 +169,318 @@ class SearchActivity : AppCompatActivity() {
             }
         }
         etSearch.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-                event.action == KeyEvent.ACTION_DOWN &&
-                searchAdapter.hasFocusableItems()
-            ) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN) {
                 hideKeyboard()
-                focusFirstSearchItem()
+                filters[selectedType]?.requestFocus()
                 true
-            } else {
-                false
-            }
+            } else false
         }
         etSearch.requestFocus()
     }
 
-    override fun onDestroy() {
-        searchRunnable?.let { searchHandler.removeCallbacks(it) }
-        dataRefreshRunnable?.let { searchHandler.removeCallbacks(it) }
-        categoryFallbackRunnable?.let { searchHandler.removeCallbacks(it) }
-        cancelSearchCalls()
-        super.onDestroy()
+    private val style by lazy { SearchStyle(this) }
+
+    private fun setupSearchPanel() {
+        val wide = resources.configuration.screenWidthDp >= 620
+        val surface = findViewById<View>(R.id.searchSurface)
+        surface.background = style.panel(.055f, 0)
+        if (wide) surface.setPadding(searchDp(26), searchDp(16), searchDp(26), 0)
+        findViewById<View>(R.id.searchBanner).background = style.panel(.96f, 14)
+        findViewById<View>(R.id.tvSearchTitle).visibility = if (wide) View.VISIBLE else View.GONE
+        etSearch.background = style.control(input = true)
+        if (!wide) etSearch.hint = "Search your library"
+        findViewById<ProgressBar>(R.id.searchProgress).indeterminateTintList = ColorStateList.valueOf(style.highlight)
+        findViewById<View>(R.id.clearSearch).apply {
+            background = style.control()
+            setOnClickListener {
+                etSearch.requestFocus()
+                etSearch.text.clear()
+            }
+        }
+        val retry = findViewById<View>(R.id.searchRetry)
+        retry.apply {
+            background = style.control(selected = true)
+            setOnClickListener {
+                etSearch.requestFocus()
+                startLoads()
+                updateStatus()
+            }
+        }
+        val bar = findViewById<LinearLayout>(R.id.searchFilters)
+        for (type in listOf(null) + SearchType.entries) {
+            val chip = TextView(this).apply {
+                text = type?.label ?: "All"
+                textSize = 14f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(searchDp(14), 0, searchDp(14), 0)
+                isFocusable = true
+                style.decorate(this, type, 17)
+                setOnClickListener {
+                    focusWhenReady = false
+                    selectedType = type
+                    refreshFilters()
+                    renderResults()
+                    if (searchAdapter.itemCount > 0) scrollSearchPositionIntoView(0)
+                }
+                setOnKeyListener { _, key, event ->
+                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    when (key) {
+                        KeyEvent.KEYCODE_DPAD_UP -> etSearch.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (retry.visibility == View.VISIBLE) retry.requestFocus() else focusFirstSearchItem()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            filters[type] = chip
+            bar.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                searchDp(if (wide) 36 else 42)).apply { marginEnd = searchDp(7) })
+        }
+        refreshFilters()
+        updateStatus()
+    }
+
+    private fun refreshFilters() {
+        filters.forEach { (type, view) ->
+            view.isSelected = type == selectedType
+            view.background = style.control(selected = view.isSelected)
+        }
+    }
+
+    private fun updateStatus() {
+        val query = etSearch.text.toString().trim()
+        val shown = sections.filter { selectedType == null || it.type == selectedType }
+        val count = shown.sumOf { it.results.size }
+        val pending = shown.filter { it.busy }
+        val failed = shown.filter { it.failed }
+        val searching = hasActiveSearch && (searchRunnable != null || pending.isNotEmpty())
+        val loading = pending.joinToString(", ") { it.type.label }
+        val limit = shown.any { it.results.size == 120 }
+        val countText = when {
+            count == 1 -> "1 result"
+            limit -> "$count+ results"
+            else -> "$count results"
+        }
+        val preview = selectedType == null && sections.count { it.results.isNotEmpty() } > 1 &&
+            sections.any { it.results.size > searchAdapter.previewSize(it.type) }
+        val status = when {
+            query.length == 1 -> "Type one more character to search"
+            searching && count > 0 -> "$countText   ·   Searching $loading…"
+            searching -> if (loading.isEmpty()) "Searching…" else "Searching $loading…"
+            hasActiveSearch && preview -> "$countText   ·   Top matches below. Choose a tab for more."
+            hasActiveSearch && count > 0 -> countText
+            hasActiveSearch && failed.isNotEmpty() -> "Search incomplete"
+            hasActiveSearch && selectedType != null -> "No matches in ${selectedType?.label}. Try All."
+            hasActiveSearch -> "No matches. Try fewer words or check the spelling."
+            pending.isNotEmpty() -> "Loading $loading…"
+            else -> "Type a name or part of a title"
+        }
+        val message = if (failed.isEmpty()) status else status + "   ·   Couldn’t load " +
+            failed.joinToString(", ") { it.type.label }
+        findViewById<TextView>(R.id.searchStatus).apply { if (text != message) text = message }
+        findViewById<View>(R.id.searchProgress).visibility = if (searching || pending.isNotEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.searchRetry).visibility = if (failed.isNotEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.clearSearch).visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("search_filter", selectedType?.name)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
         super.onStart()
-        searchActivityStopped = false
+        startLoads()
+        val query = etSearch.text.toString()
+        if (query.trim().length >= 2) performSearch(query, saveQuery = false)
     }
 
     override fun onStop() {
-        searchActivityStopped = true
-        searchRunnable?.let { searchHandler.removeCallbacks(it) }
-        dataRefreshRunnable?.let { searchHandler.removeCallbacks(it) }
-        categoryFallbackRunnable?.let { searchHandler.removeCallbacks(it) }
-        cancelSearchCalls()
+        searchRunnable?.let(searchHandler::removeCallbacks)
+        searchRunnable = null
+        loads.values.forEach { it.cancel() }
+        loads.clear()
+        cancelScans()
         super.onStop()
     }
 
-    private fun trackSearchCall(call: Call<*>) {
-        if (searchActivityStopped || isFinishing || isDestroyed) {
-            call.cancel()
-        } else {
-            searchCalls.add(call)
+    private fun startLoads() {
+        if (prefs.getString(KEY_PLAYLIST_TYPE, PLAYLIST_TYPE_XTREAM) == PLAYLIST_TYPE_M3U) {
+            loadM3u()
+            return
+        }
+        if (XtreamManager.getService() == null) XtreamManager.initFromPrefs(this)
+        val service = XtreamManager.getService()
+        val seed = this.seed
+        val user = XtreamManager.username
+        val pass = XtreamManager.password
+        launchLoad(live) {
+            if (service == null) return@launchLoad false
+            loadSearchCatalog(seed?.live?.get(), seed?.completeLive == true,
+                { service.getLiveStreams(user, pass, it) }, { service.getLiveCategories(user, pass) },
+                { it.streamId }, { it.categoryId }, onGroups = { groups ->
+                    val names = groups.associate { it.id to it.name }
+                    withContext(Dispatchers.Main) {
+                        searchAdapter.liveGroupNames = names
+                        searchAdapter.refreshLiveNames()
+                    }
+                }) { rows ->
+                index(live, rows.mapNotNull { stream ->
+                    val name = stream.name.orEmpty().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    Channel(stream.streamId.toLong(), name, stream.categoryId.orEmpty(),
+                        stream.streamIcon, "", stream.epgId, stream.num)
+                }) { it.name }
+            }
+        }
+        launchLoad(movies) {
+            if (service == null) return@launchLoad false
+            loadSearchCatalog(seed?.movies?.get(), true,
+                { service.getVodStreams(user, pass, it) }, { service.getVodCategories(user, pass) },
+                { it.streamId }, { it.categoryId }) { index(movies, it) { row -> row.name } }
+        }
+        launchLoad(series) {
+            if (service == null) return@launchLoad false
+            loadSearchCatalog(seed?.series?.get(), true,
+                { service.getSeries(user, pass, it) }, { service.getSeriesCategories(user, pass) },
+                { it.seriesId }, { it.categoryId }) { index(series, it) { row -> row.name } }
+        }
+        if (live.loaded) loadPrograms()
+        updateStatus()
+    }
+
+    private fun launchLoad(section: SearchSection<*>, load: suspend () -> Boolean) {
+        if (section.loaded || loads[section.type]?.isActive == true) return
+        section.failed = false
+        section.batches.clear()
+        loads[section.type] = lifecycleScope.launch {
+            val ok = try {
+                withContext(Dispatchers.IO) { load() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            section.loaded = ok
+            section.failed = !ok
+            if (section == live) {
+                if (prefs.getString(KEY_PLAYLIST_TYPE, PLAYLIST_TYPE_XTREAM) == PLAYLIST_TYPE_M3U) {
+                    for (other in listOf(movies, series)) {
+                        other.loaded = ok
+                        other.failed = !ok
+                    }
+                }
+                loadPrograms()
+            }
+            if (section.batches.isEmpty()) section.results = emptyList()
+            renderResults()
         }
     }
 
-    private fun finishSearchCall(call: Call<*>) {
-        searchCalls.remove(call)
+    private suspend fun <T> index(section: SearchSection<T>, rows: List<T>, title: (T) -> String?) {
+        if (rows.isEmpty()) return
+        val batch = SearchIndex.build(rows, title)
+        withContext(Dispatchers.Main) {
+            section.batches.add(batch)
+            scan(section)
+        }
     }
 
-    private fun cancelSearchCalls() {
-        searchCalls.toList().forEach { it.cancel() }
-        searchCalls.clear()
+    private fun loadPrograms() {
+        val channels = live.batches.toList()
+        val complete = !live.failed
+        launchLoad(programs) {
+            if (channels.isEmpty()) return@launchLoad complete
+            val byId = channels.asSequence().flatMap { it.items }.associateBy { it.id.toInt() }
+            val rows = ArrayList<ProgramSearchResult>()
+            for (entry in db.epgCacheDao().getAll()) {
+                coroutineContext.ensureActive()
+                val channel = byId[entry.streamId] ?: continue
+                val listings = runCatching {
+                    gson.fromJson(entry.listingsJson, Array<XtreamEpgListing>::class.java)
+                }.getOrNull() ?: continue
+                val seen = HashSet<String>()
+                for (listing in listings) {
+                    val title = DataUtils.decodeBase64(listing?.title).trim()
+                    if (title.isNotEmpty() && seen.add(title)) rows.add(ProgramSearchResult(channel, title))
+                }
+            }
+            index(programs, rows) { it.title }
+            complete
+        }
     }
 
-    private fun fetchAllData() {
-        val service = XtreamManager.getService() ?: return
-        val user = XtreamManager.username
-        val pass = XtreamManager.password
-
-        // Fetch Live Channels
-        val liveCall = service.getLiveStreams(user, pass)
-        trackSearchCall(liveCall)
-        liveCall.enqueue(object : Callback<List<XtreamLiveStream>> {
-            override fun onResponse(call: Call<List<XtreamLiveStream>>, response: Response<List<XtreamLiveStream>>) {
-                finishSearchCall(call)
-                if (searchActivityStopped) return
-                if (response.isSuccessful) {
-                    allChannels = response.body()?.map { stream ->
-                        Channel(id = stream.streamId.toLong(), name = stream.name, group = stream.categoryId.orEmpty(), logoUrl = stream.streamIcon, streamUrl = "", epgId = stream.epgId, number = stream.num)
-                    } ?: emptyList()
-                    loadCachedProgramSearchIndex()
-                    rerunVisibleSearch()
-                }
+    private fun loadM3u() {
+        if (live.loaded || loads[SearchType.LIVE]?.isActive == true) {
+            if (live.loaded) loadPrograms()
+            return
+        }
+        for (section in listOf(movies, series)) {
+            section.failed = false
+            section.batches.clear()
+        }
+        val seed = this.seed
+        launchLoad(live) {
+            val rows = seed?.m3u?.get()?.takeIf { it.isNotEmpty() } ?: run {
+                val url = prefs.getString(KEY_M3U_URL, "").orEmpty()
+                URL(url).openConnection().apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                }.getInputStream().use { M3uParser.parse(it) }
             }
-            override fun onFailure(call: Call<List<XtreamLiveStream>>, t: Throwable) {
-                finishSearchCall(call)
-            }
-        })
-
-        // Fetch Movies
-        val moviesCall = service.getVodStreams(user, pass)
-        trackSearchCall(moviesCall)
-        moviesCall.enqueue(object : Callback<List<XtreamVodStream>> {
-            override fun onResponse(call: Call<List<XtreamVodStream>>, response: Response<List<XtreamVodStream>>) {
-                finishSearchCall(call)
-                if (searchActivityStopped) return
-                if (response.isSuccessful) {
-                    val movies = response.body().orEmpty()
-                    mergeMovies(movies)
-                    rerunVisibleSearch()
-                    if (movies.isEmpty()) fetchMoviesByCategory(service, user, pass)
-                } else {
-                    fetchMoviesByCategory(service, user, pass)
-                }
-            }
-            override fun onFailure(call: Call<List<XtreamVodStream>>, t: Throwable) {
-                finishSearchCall(call)
-                if (call.isCanceled || searchActivityStopped) return
-                fetchMoviesByCategory(service, user, pass)
-            }
-        })
-
-        // Fetch Series
-        val seriesCall = service.getSeries(user, pass)
-        trackSearchCall(seriesCall)
-        seriesCall.enqueue(object : Callback<List<XtreamSeries>> {
-            override fun onResponse(call: Call<List<XtreamSeries>>, response: Response<List<XtreamSeries>>) {
-                finishSearchCall(call)
-                if (searchActivityStopped) return
-                if (response.isSuccessful) {
-                    val series = response.body().orEmpty()
-                    mergeSeries(series)
-                    rerunVisibleSearch()
-                    if (series.isEmpty()) fetchSeriesByCategory(service, user, pass)
-                } else {
-                    fetchSeriesByCategory(service, user, pass)
-                }
-            }
-            override fun onFailure(call: Call<List<XtreamSeries>>, t: Throwable) {
-                finishSearchCall(call)
-                if (call.isCanceled || searchActivityStopped) return
-                fetchSeriesByCategory(service, user, pass)
-            }
-        })
-
-        // Let the fast all-content endpoints populate results first, then expand
-        // in the background for providers whose unfiltered response is incomplete.
-        categoryFallbackRunnable = Runnable {
-            if (searchActivityStopped) return@Runnable
-            fetchMoviesByCategory(service, user, pass)
-            fetchSeriesByCategory(service, user, pass)
-        }.also { searchHandler.postDelayed(it, 10_000L) }
-    }
-
-    private fun fetchMoviesByCategory(service: XtreamService, user: String, pass: String) {
-        if (movieCategoryFetchStarted) return
-        movieCategoryFetchStarted = true
-        val categoriesCall = service.getVodCategories(user, pass)
-        trackSearchCall(categoriesCall)
-        categoriesCall.enqueue(object : Callback<List<XtreamCategory>> {
-            override fun onResponse(call: Call<List<XtreamCategory>>, response: Response<List<XtreamCategory>>) {
-                finishSearchCall(call)
-                if (searchActivityStopped) return
-                if (!response.isSuccessful) return
-                val categories = response.body().orEmpty()
-                if (categories.isEmpty()) return
-                val collected = ArrayList<XtreamVodStream>()
-                var remaining = categories.size
-                var nextCategory = 0
-                fun finishCategory(movies: List<XtreamVodStream>) {
-                    collected.addAll(movies)
-                    remaining--
-                    if (remaining == 0) {
-                        mergeMovies(collected)
-                        rerunVisibleSearch()
+            val channels = ArrayList<Channel>()
+            val vod = ArrayList<XtreamVodStream>()
+            val shows = linkedMapOf<String, XtreamSeries>()
+            for (channel in rows) {
+                coroutineContext.ensureActive()
+                val url = channel.streamUrl
+                val name = channel.name
+                val group = channel.group
+                when {
+                    url.contains("/live/", ignoreCase = true) -> channels.add(channel)
+                    isM3uMovieEntry(name, group, url) -> vod.add(XtreamVodStream(
+                        vod.size + 1, name, stableIdForM3uUrl(url), channel.logoUrl, group,
+                        url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..5 }, url))
+                    isM3uSeriesEntry(name, group, url) -> {
+                        val title = m3uSeriesTitle(name)
+                        val key = normalizedSeriesKey(title)
+                        if (key.isNotBlank()) shows.getOrPut(key) {
+                            XtreamSeries(num = shows.size + 1, name = title, seriesId = -stableIdForM3uUrl(key),
+                                cover = channel.logoUrl, categoryId = group)
+                        }
                     }
-                }
-                fun launchNext() {
-                    if (searchActivityStopped || nextCategory >= categories.size) return
-                    val category = categories[nextCategory++]
-                    val categoryCall = service.getVodStreams(user, pass, category.id)
-                    trackSearchCall(categoryCall)
-                    categoryCall.enqueue(object : Callback<List<XtreamVodStream>> {
-                        override fun onResponse(call: Call<List<XtreamVodStream>>, response: Response<List<XtreamVodStream>>) {
-                            finishSearchCall(call)
-                            if (searchActivityStopped) return
-                            finishCategory(if (response.isSuccessful) response.body().orEmpty() else emptyList())
-                            launchNext()
-                        }
-                        override fun onFailure(call: Call<List<XtreamVodStream>>, t: Throwable) {
-                            finishSearchCall(call)
-                            if (call.isCanceled || searchActivityStopped) return
-                            finishCategory(emptyList())
-                            launchNext()
-                        }
-                    })
-                }
-                repeat(minOf(SEARCH_CATEGORY_CONCURRENCY, categories.size)) { launchNext() }
-            }
-            override fun onFailure(call: Call<List<XtreamCategory>>, t: Throwable) {
-                finishSearchCall(call)
-            }
-        })
-    }
-
-    private fun fetchSeriesByCategory(service: XtreamService, user: String, pass: String) {
-        if (seriesCategoryFetchStarted) return
-        seriesCategoryFetchStarted = true
-        val categoriesCall = service.getSeriesCategories(user, pass)
-        trackSearchCall(categoriesCall)
-        categoriesCall.enqueue(object : Callback<List<XtreamCategory>> {
-            override fun onResponse(call: Call<List<XtreamCategory>>, response: Response<List<XtreamCategory>>) {
-                finishSearchCall(call)
-                if (searchActivityStopped) return
-                if (!response.isSuccessful) return
-                val categories = response.body().orEmpty()
-                if (categories.isEmpty()) return
-                val collected = ArrayList<XtreamSeries>()
-                var remaining = categories.size
-                var nextCategory = 0
-                fun finishCategory(series: List<XtreamSeries>) {
-                    collected.addAll(series)
-                    remaining--
-                    if (remaining == 0) {
-                        mergeSeries(collected)
-                        rerunVisibleSearch()
-                    }
-                }
-                fun launchNext() {
-                    if (searchActivityStopped || nextCategory >= categories.size) return
-                    val category = categories[nextCategory++]
-                    val categoryCall = service.getSeries(user, pass, category.id)
-                    trackSearchCall(categoryCall)
-                    categoryCall.enqueue(object : Callback<List<XtreamSeries>> {
-                        override fun onResponse(call: Call<List<XtreamSeries>>, response: Response<List<XtreamSeries>>) {
-                            finishSearchCall(call)
-                            if (searchActivityStopped) return
-                            finishCategory(if (response.isSuccessful) response.body().orEmpty() else emptyList())
-                            launchNext()
-                        }
-                        override fun onFailure(call: Call<List<XtreamSeries>>, t: Throwable) {
-                            finishSearchCall(call)
-                            if (call.isCanceled || searchActivityStopped) return
-                            finishCategory(emptyList())
-                            launchNext()
-                        }
-                    })
-                }
-                repeat(minOf(SEARCH_CATEGORY_CONCURRENCY, categories.size)) { launchNext() }
-            }
-            override fun onFailure(call: Call<List<XtreamCategory>>, t: Throwable) {
-                finishSearchCall(call)
-            }
-        })
-    }
-
-    private fun mergeMovies(movies: List<XtreamVodStream>) {
-        if (movies.isEmpty()) return
-        allMovies = (allMovies + movies).distinctBy { it.streamId }
-    }
-
-    private fun mergeSeries(series: List<XtreamSeries>) {
-        if (series.isEmpty()) return
-        allSeries = (allSeries + series).distinctBy { it.seriesId }
-    }
-
-    private fun loadCachedProgramSearchIndex() {
-        val channelById = allChannels.associateBy { it.id.toInt() }
-        if (channelById.isEmpty()) return
-        lifecycleScope.launch {
-            val programs = withContext(Dispatchers.IO) {
-                db.epgCacheDao().getAll().flatMap { entry ->
-                    val channel = channelById[entry.streamId] ?: return@flatMap emptyList()
-                    runCatching {
-                        gson.fromJson(entry.listingsJson, Array<XtreamEpgListing>::class.java)
-                            ?.asSequence()
-                            .orEmpty()
-                            .map { listing ->
-                                ProgramSearchResult(
-                                    channel = channel,
-                                    title = DataUtils.decodeBase64(listing.title).ifBlank { "No Information" }
-                                )
-                            }
-                            .toList()
-                    }.getOrDefault(emptyList())
+                    else -> channels.add(channel)
                 }
             }
-            allPrograms = programs.distinctBy { "${it.channel.id}:${it.title}" }
-            rerunVisibleSearch()
+            index(live, channels.distinctBy { it.streamUrl }) { it.name }
+            index(movies, vod.distinctBy { it.directUrl }) { it.name }
+            index(series, shows.values.toList()) { it.name }
+            rows.isNotEmpty()
         }
     }
 
     private fun scheduleSearch(query: String) {
-        searchRunnable?.let { searchHandler.removeCallbacks(it) }
-        searchRunnable = Runnable { performSearch(query, saveQuery = false) }
-        searchHandler.postDelayed(searchRunnable!!, 175L)
-    }
-
-    private fun rerunVisibleSearch() {
-        val query = etSearch.text?.toString().orEmpty()
-        if (query.trim().length < 2 || query != lastSearchQuery) return
-        dataRefreshRunnable?.let { searchHandler.removeCallbacks(it) }
-        dataRefreshRunnable = Runnable {
-            performSearch(etSearch.text?.toString().orEmpty(), saveQuery = false)
+        searchRunnable?.let(searchHandler::removeCallbacks)
+        searchRunnable = null
+        val trimmed = query.trim()
+        if (trimmed == lastSearchQuery && hasActiveSearch) return
+        cancelScans()
+        focusWhenReady = false
+        pendingFocusPosition = RecyclerView.NO_POSITION
+        lastSearchQuery = ""
+        hasActiveSearch = trimmed.length >= 2
+        sections.forEach { it.results = emptyList() }
+        if (hasActiveSearch) {
+            searchRunnable = Runnable { performSearch(query, saveQuery = false) }
+                .also { searchHandler.postDelayed(it, 140L) }
         }
-        searchHandler.postDelayed(dataRefreshRunnable!!, 75L)
+        renderResults()
     }
 
     private fun submitSearchFromKeyboard() {
-        searchRunnable?.let { searchHandler.removeCallbacks(it) }
-        performSearch(etSearch.text?.toString().orEmpty(), saveQuery = true, focusResults = true)
+        performSearch(etSearch.text.toString(), saveQuery = true, focusResults = true)
         hideKeyboard()
     }
 
@@ -475,6 +492,10 @@ class SearchActivity : AppCompatActivity() {
     private fun focusFirstSearchItem() {
         val firstPosition = searchAdapter.firstFocusablePosition()
         if (firstPosition == RecyclerView.NO_POSITION) {
+            if (hasActiveSearch && sections.any { it.busy && (selectedType == null || it.type == selectedType) }) {
+                focusWhenReady = true
+                return
+            }
             etSearch.requestFocus()
             return
         }
@@ -497,7 +518,7 @@ class SearchActivity : AppCompatActivity() {
         }
         if (target == RecyclerView.NO_POSITION) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                etSearch.requestFocus()
+                filters[selectedType]?.requestFocus()
             }
             return true
         }
@@ -512,159 +533,86 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun scrollSearchPositionIntoView(position: Int) {
-        val anchor = searchAdapter.headerPositionFor(position).takeIf { it != RecyclerView.NO_POSITION } ?: position
-        (rvResults.layoutManager as? GridLayoutManager)?.scrollToPositionWithOffset(anchor, 0)
-            ?: rvResults.scrollToPosition(anchor)
+        val layout = rvResults.layoutManager as? GridLayoutManager ?: return
+        val header = searchAdapter.headerPositionFor(position)
+        if (position == 0 || position == header + 1) {
+            layout.scrollToPositionWithOffset(header.coerceAtLeast(0), 0)
+        } else if (position !in layout.findFirstCompletelyVisibleItemPosition()..layout.findLastCompletelyVisibleItemPosition()) {
+            layout.scrollToPositionWithOffset(position, rvResults.height / 3)
+        }
+    }
+
+    private fun cancelScans() {
+        scans.values.forEach { it.cancel() }
+        scans.clear()
+        sections.forEach { it.matching = false }
     }
 
     private fun performSearch(query: String, saveQuery: Boolean = true, focusResults: Boolean = false) {
-        val normalized = query.trim()
-        if (normalized.length < 2) {
-            resultSearch?.cancel()
-            hasActiveSearch = false
-            lastSearchQuery = ""
-            pendingFocusPosition = RecyclerView.NO_POSITION
+        searchRunnable?.let(searchHandler::removeCallbacks)
+        searchRunnable = null
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            scheduleSearch(query)
+            return
+        }
+        hasActiveSearch = true
+        if (saveQuery) {
+            saveRecentQuery(trimmed)
+            if (sections.any { it.failed }) startLoads()
+        }
+        if (focusResults) focusWhenReady = true
+        if (lastSearchQuery != trimmed || sections.any { it.batches.isNotEmpty() && it.type !in scans }) {
+            cancelScans()
+            lastSearchQuery = trimmed
+            sections.forEach { scan(it) }
+        }
+        renderResults()
+    }
+
+    private fun <T> scan(section: SearchSection<T>) {
+        val query = lastSearchQuery
+        if (query.isEmpty() || section.batches.isEmpty() || section.matching) return
+        section.matching = true
+        scans[section.type] = lifecycleScope.launch {
+            val ranker = SearchTitleRanker(query)
+            // Coalesce new category batches without restarting work already in progress.
+            do {
+                val snapshot = section.batches.toList()
+                val found = withContext(Dispatchers.Default) {
+                    ranker.matches(snapshot, channel = section.type == SearchType.LIVE)
+                }
+                if (lastSearchQuery != query) return@launch
+                section.results = found
+                section.matching = section.batches.size != snapshot.size
+                renderResults()
+            } while (section.matching)
+        }
+    }
+
+    private fun renderResults() {
+        updateStatus()
+        if (!hasActiveSearch) {
             searchAdapter.setRecentQueries(recentQueries)
             return
         }
-        lastSearchQuery = query
-        val focusAnchor = currentSearchFocusAnchor()
-
-        if (prefs.getString(KEY_PLAYLIST_TYPE, PLAYLIST_TYPE_XTREAM) == PLAYLIST_TYPE_M3U) {
-            loadM3uLibrary()
-        }
-        val channels = allChannels
-        val movies = allMovies
-        val series = allSeries
-        val library = m3uLibrary
-        val programs = allPrograms
-        hasActiveSearch = true
-        if (saveQuery) saveRecentQuery(normalized)
-        resultSearch?.cancel()
-        resultSearch = lifecycleScope.launch {
-            val matches = withContext(Dispatchers.Default) {
-                val ranker = SearchTitleRanker(normalized)
-                SearchMatches(
-                    ranker.firstMatches(channels.asSequence()) { it.name },
-                    ranker.firstMatches(movies.asSequence() + library.movies.asSequence(),
-                        identity = { it.streamId }) { it.name },
-                    ranker.firstMatches(series.asSequence() + library.series.asSequence(),
-                        identity = { it.seriesId }) { it.name },
-                    programs.asSequence().filter {
-                        it.title.contains(normalized, ignoreCase = true) ||
-                            it.channel.name.contains(normalized, ignoreCase = true)
-                    }.take(120).toList()
-                )
-            }
-            if (searchActivityStopped || etSearch.text.toString().trim() != normalized) return@launch
-            val resultsChanged = searchAdapter.setResults(matches.channels, matches.movies, matches.series, matches.programs)
-            if (focusResults) {
-                focusFirstSearchItem()
-            } else if (resultsChanged && focusAnchor != null) {
-                rvResults.post {
-                    if (focusAnchor.key != null && currentSearchFocusAnchor()?.key == focusAnchor.key) return@post
-                    val target = focusAnchor.key
-                        ?.let(searchAdapter::positionForFocusKey)
-                        ?.takeIf { it != RecyclerView.NO_POSITION }
-                        ?: searchAdapter.focusablePositionAtOrAfter(focusAnchor.position)
-                    if (target != RecyclerView.NO_POSITION) queueSearchFocus(target)
-                }
+        val anchor = currentSearchFocusAnchor()
+        val changed = searchAdapter.setResults(
+            visible(live), visible(movies), visible(series), visible(programs), anchor?.key)
+        if (focusWhenReady && searchAdapter.hasFocusableItems()) {
+            focusWhenReady = false
+            focusFirstSearchItem()
+        } else if (changed && anchor?.key != null) {
+            rvResults.post {
+                if (currentSearchFocusAnchor() != null || etSearch.hasFocus() || filters.values.any { it.hasFocus() }) return@post
+                val target = searchAdapter.positionForFocusKey(anchor.key)
+                if (target != RecyclerView.NO_POSITION) queueSearchFocus(target)
             }
         }
     }
 
-    private data class SearchMatches(
-        val channels: List<Channel>,
-        val movies: List<XtreamVodStream>,
-        val series: List<XtreamSeries>,
-        val programs: List<ProgramSearchResult>
-    )
-
-    private fun loadM3uLibrary() {
-        if (m3uLibraryLoad != null) return
-        val url = prefs.getString(KEY_M3U_URL, "").orEmpty().takeIf { it.isNotBlank() } ?: return
-        m3uLibraryLoad = lifecycleScope.launch {
-            m3uLibrary = withContext(Dispatchers.IO) { scanM3uLibrary(url) }
-            rerunVisibleSearch()
-        }
-    }
-
-    private suspend fun scanM3uLibrary(playlistUrl: String): M3uLibrarySearchResults {
-        val movieResults = ArrayList<XtreamVodStream>()
-        val seriesByTitle = linkedMapOf<String, XtreamSeries>()
-        runCatching {
-            URL(playlistUrl).openConnection().apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-            }.getInputStream().use { stream ->
-                BufferedReader(InputStreamReader(stream)).useLines { lines ->
-                    var pendingName = ""
-                    var pendingLogo = ""
-                    var pendingGroup = ""
-                    for (line in lines) {
-                        coroutineContext.ensureActive()
-                        when {
-                            line.startsWith("#EXTINF:", ignoreCase = true) -> {
-                                pendingName = line.substringAfterLast(',', "").trim()
-                                pendingLogo = parseM3uAttribute(line, "tvg-logo")
-                                pendingGroup = parseM3uAttribute(line, "group-title")
-                            }
-                            isM3uStreamUrl(line) -> {
-                                val url = line.trim()
-                                if (isM3uMovieEntry(pendingName, pendingGroup, url)) {
-                                    movieResults.add(
-                                        XtreamVodStream(
-                                            num = movieResults.size + 1,
-                                            name = pendingName,
-                                            streamId = stableIdForM3uUrl(url),
-                                            streamIcon = pendingLogo,
-                                            categoryId = pendingGroup.ifBlank { "Movies" },
-                                            containerExtension = url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..5 },
-                                            directUrl = url
-                                        )
-                                    )
-                                } else if (isM3uSeriesEntry(pendingName, pendingGroup, url)) {
-                                    val seriesTitle = m3uSeriesTitle(pendingName)
-                                    val key = normalizedSeriesKey(seriesTitle)
-                                    if (key.isNotBlank() && key !in seriesByTitle) {
-                                        val id = -stableIdForM3uUrl(key)
-                                        seriesByTitle[key] = XtreamSeries(
-                                            num = seriesByTitle.size + 1,
-                                            name = seriesTitle,
-                                            seriesId = id,
-                                            cover = pendingLogo,
-                                            categoryId = pendingGroup.ifBlank { "Series" }
-                                        )
-                                    }
-                                }
-                                pendingName = ""
-                                pendingLogo = ""
-                                pendingGroup = ""
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return M3uLibrarySearchResults(
-            movies = movieResults.distinctBy { it.directUrl ?: it.streamId },
-            series = seriesByTitle.values.toList()
-        )
-    }
-
-    private fun parseM3uAttribute(line: String, attribute: String): String {
-        val key = "$attribute=\""
-        val start = line.indexOf(key)
-        if (start == -1) return ""
-        val valueStart = start + key.length
-        val end = line.indexOf("\"", valueStart)
-        return if (end == -1) "" else line.substring(valueStart, end)
-    }
-
-    private fun isM3uStreamUrl(line: String): Boolean {
-        val value = line.trim().lowercase(Locale.getDefault())
-        return value.startsWith("http://") || value.startsWith("https://") || value.startsWith("rtmp://") || value.startsWith("rtsp://")
-    }
+    private fun <T> visible(section: SearchSection<T>): List<T> =
+        if (selectedType == null || selectedType == section.type) section.results else emptyList()
 
     private fun isM3uMovieEntry(name: String, group: String, url: String): Boolean {
         val lowerUrl = url.lowercase(Locale.getDefault())
@@ -1093,6 +1041,7 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private class GlobalSearchAdapter(
+        private val style: SearchStyle,
         private val onRecentClick: (String) -> Unit,
         private val onRecentDelete: (String) -> Unit,
         private val onClearRecent: () -> Unit,
@@ -1118,7 +1067,23 @@ class SearchActivity : AppCompatActivity() {
         }
 
         var spanCount: Int = 6
+        var liveColumns: Int = 1
+        var liveGroupNames = emptyMap<String, String>()
+        fun previewSize(type: SearchType) = when (type) {
+            SearchType.LIVE, SearchType.PROGRAMS -> 2 * liveColumns
+            SearchType.MOVIES, SearchType.SERIES -> spanCount
+        }
+        private fun columns(item: Any) = when (item) {
+            is Channel, is ProgramSearchResult -> liveColumns
+            is XtreamVodStream, is XtreamSeries -> spanCount
+            else -> 1
+        }
         private var items: List<Any> = emptyList()
+
+        fun refreshLiveNames() {
+            val start = items.indexOfFirst { it is Channel }
+            if (start >= 0) notifyItemRangeChanged(start, items.count { it is Channel })
+        }
 
         fun hasFocusableItems(): Boolean = firstFocusablePosition() != RecyclerView.NO_POSITION
 
@@ -1163,25 +1128,18 @@ class SearchActivity : AppCompatActivity() {
 
         private fun verticalFocusablePosition(position: Int, down: Boolean): Int {
             if (position !in items.indices) return RecyclerView.NO_POSITION
-            if (!isPosterItem(items[position])) {
-                val range = if (down) (position + 1)..items.lastIndex else (position - 1) downTo 0
-                return range.firstOrNull { it in items.indices && items[it] !is String }
-                    ?: RecyclerView.NO_POSITION
-            }
-
-            // Headers occupy a complete GridLayoutManager row, so raw adapter
-            // positions are not reliable poster columns. Work only within this
-            // poster section and preserve the poster's visual column.
+            val width = columns(items[position])
             val sectionStart = ((position downTo 0).firstOrNull { items[it] is String } ?: -1) + 1
             val sectionEnd = ((position + 1)..items.lastIndex)
                 .firstOrNull { items[it] is String }
                 ?.minus(1)
                 ?: items.lastIndex
             val sectionOffset = position - sectionStart
-            val column = sectionOffset % spanCount
-            val sameSectionTarget = position + if (down) spanCount else -spanCount
+            val column = sectionOffset % width
+            val sameSectionTarget = position + if (down) width else -width
             if (sameSectionTarget in sectionStart..sectionEnd) return sameSectionTarget
 
+            if (down && position + width - column <= sectionEnd) return sectionEnd
             val adjacentStart: Int
             val adjacentEnd: Int
             if (down) {
@@ -1199,11 +1157,13 @@ class SearchActivity : AppCompatActivity() {
             }
             if (adjacentStart > adjacentEnd) return RecyclerView.NO_POSITION
 
+            val nextWidth = columns(items[adjacentStart])
+            val nextColumn = column.coerceAtMost(nextWidth - 1)
             return if (down) {
-                (adjacentStart + column).coerceAtMost(adjacentEnd)
+                (adjacentStart + nextColumn).coerceAtMost(adjacentEnd)
             } else {
-                val lastRowStart = adjacentStart + ((adjacentEnd - adjacentStart) / spanCount) * spanCount
-                (lastRowStart + column).coerceAtMost(adjacentEnd)
+                val lastRowStart = adjacentStart + ((adjacentEnd - adjacentStart) / nextWidth) * nextWidth
+                (lastRowStart + nextColumn).coerceAtMost(adjacentEnd)
             }
         }
 
@@ -1232,8 +1192,8 @@ class SearchActivity : AppCompatActivity() {
             }
             val newList = mutableListOf<Any>()
             newList.add("Recent Searches")
-            newList.add(ClearRecentSearches)
             queries.forEach { newList.add(RecentSearchQuery(it)) }
+            newList.add(ClearRecentSearches)
             if (items == newList) return
             items = newList
             notifyDataSetChanged()
@@ -1243,25 +1203,24 @@ class SearchActivity : AppCompatActivity() {
             channels: List<Channel>,
             movies: List<XtreamVodStream>,
             series: List<XtreamSeries>,
-            programs: List<ProgramSearchResult>
+            programs: List<ProgramSearchResult>,
+            focusKey: String?
         ): Boolean {
             val newList = mutableListOf<Any>()
-            if (channels.isNotEmpty()) {
-                newList.add("Live Channels")
-                newList.addAll(channels)
+            val preview = listOf(channels, programs, movies, series).count { it.isNotEmpty() } > 1
+            fun addSection(type: SearchType, label: String, rows: List<Any>) {
+                if (rows.isEmpty()) return
+                val focusedIndex = if (focusKey == null) -1 else rows.indexOfFirst { focusKeyFor(it) == focusKey }
+                val shown = if (preview) rows.take(maxOf(previewSize(type), focusedIndex + 1)) else rows
+                val total = if (rows.size == 120) "120+" else rows.size.toString()
+                val count = if (shown.size < rows.size) "${shown.size} of $total" else total
+                newList.add("$label|$count")
+                newList.addAll(shown)
             }
-            if (programs.isNotEmpty()) {
-                newList.add("Programs")
-                newList.addAll(programs)
-            }
-            if (movies.isNotEmpty()) {
-                newList.add("Movies")
-                newList.addAll(movies)
-            }
-            if (series.isNotEmpty()) {
-                newList.add("Series")
-                newList.addAll(series)
-            }
+            addSection(SearchType.LIVE, "Live Channels", channels)
+            addSection(SearchType.PROGRAMS, "Programs", programs)
+            addSection(SearchType.MOVIES, "Movies", movies)
+            addSection(SearchType.SERIES, "Series", series)
             if (items == newList) return false
             val oldItems = items
             val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
@@ -1299,55 +1258,46 @@ class SearchActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val inflater = LayoutInflater.from(parent.context)
             return when (viewType) {
-                TYPE_HEADER -> HeaderVH(inflater.inflate(android.R.layout.simple_list_item_1, parent, false).apply {
-                    layoutParams = RecyclerView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                    setPadding(18, 26, 18, 8)
+                TYPE_HEADER -> HeaderVH(style.header().apply {
+                    layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
-                TYPE_RECENT_CLEAR -> RecentVH(inflater.inflate(android.R.layout.simple_list_item_1, parent, false).apply {
-                    layoutParams = RecyclerView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                })
-                TYPE_RECENT_QUERY -> RecentVH(inflater.inflate(android.R.layout.simple_list_item_1, parent, false).apply {
-                    layoutParams = RecyclerView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                })
-                TYPE_PROGRAM -> ItemVH(inflater.inflate(R.layout.item_channel_epg, parent, false).apply {
-                    layoutParams = RecyclerView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        topMargin = 4
-                        bottomMargin = 4
+                TYPE_RECENT_QUERY, TYPE_RECENT_CLEAR -> RecentVH(TextView(parent.context).apply {
+                    id = android.R.id.text1
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.searchDp(44)).apply {
+                        bottomMargin = context.searchDp(5)
                     }
                 })
-                TYPE_CHANNEL -> ItemVH(inflater.inflate(R.layout.item_channel_epg, parent, false).apply {
-                    layoutParams = RecyclerView.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        topMargin = 4
-                        bottomMargin = 4
+                TYPE_PROGRAM, TYPE_CHANNEL -> ItemVH(inflater.inflate(R.layout.item_search_live, parent, false))
+                else -> ItemVH(inflater.inflate(R.layout.item_poster, parent, false).apply {
+                    findViewById<TextView>(R.id.tvPosterTitle).apply {
+                        layoutParams = layoutParams.apply { height = context.searchDp(26) }
+                        textSize = 12f
+                        background = style.panel(.42f, 4)
                     }
                 })
-                else -> ItemVH(inflater.inflate(R.layout.item_poster, parent, false))
             }
+        }
+
+        private fun loadPoster(artwork: ImageView, url: String?, series: Boolean) {
+            val placeholder = style.posterPlaceholder(series)
+            Glide.with(artwork).load(url)
+                .placeholder(placeholder)
+                .error(placeholder)
+                .override(260, 390)
+                .into(artwork)
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             val item = items[position]
             holder.itemView.isFocusable = true
             if (isPosterItem(item)) {
-                holder.itemView.background = null
+                holder.itemView.background = style.panel(.13f, 6)
                 holder.itemView.foreground = AppearanceTheme.posterBackground(holder.itemView.context)
             } else {
-                holder.itemView.setBackgroundResource(R.drawable.selector_button_bg)
+                if (holder !is HeaderVH) holder.itemView.background = style.control()
             }
             holder.itemView.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN &&
@@ -1364,11 +1314,20 @@ class SearchActivity : AppCompatActivity() {
             when (holder) {
                 is HeaderVH -> {
                     val tv = holder.itemView.findViewById<TextView>(android.R.id.text1)
-                    tv.text = item as String
-                    tv.setTextColor(android.graphics.Color.YELLOW)
-                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-                    tv.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    tv.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    val label = (item as String).substringBefore('|')
+                    val type = when (label) {
+                        "Live Channels" -> SearchType.LIVE
+                        "Programs" -> SearchType.PROGRAMS
+                        "Movies" -> SearchType.MOVIES
+                        "Series" -> SearchType.SERIES
+                        else -> null
+                    }
+                    tv.text = label
+                    style.decorate(tv, type, 20)
+                    holder.itemView.findViewById<TextView>(android.R.id.text2).apply {
+                        text = item.substringAfter('|', "")
+                        setTextColor(style.color(type))
+                    }
                     holder.itemView.isFocusable = false
                 }
                 is RecentVH -> {
@@ -1377,8 +1336,10 @@ class SearchActivity : AppCompatActivity() {
                     val query = (item as? RecentSearchQuery)?.query.orEmpty()
                     tv.text = if (isClearRow) "Clear all recent searches" else query
                     tv.setTextColor(if (isClearRow) android.graphics.Color.rgb(255, 180, 120) else android.graphics.Color.WHITE)
-                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                    holder.itemView.setPadding(24, 18, 24, 18)
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    val inset = tv.context.searchDp(14)
+                    tv.setPadding(inset, 0, inset, 0)
+                    if (!isClearRow) style.decorate(tv, null, 17)
                     holder.itemView.setOnClickListener {
                         if (isClearRow) onClearRecent() else onRecentClick(query)
                     }
@@ -1395,10 +1356,26 @@ class SearchActivity : AppCompatActivity() {
                     val ivLogo = holder.itemView.findViewById<ImageView>(R.id.ivChannelLogo) ?: holder.itemView.findViewById<ImageView>(R.id.ivPoster)
                     val tvName = holder.itemView.findViewById<TextView>(R.id.tvChannelName) ?: holder.itemView.findViewById<TextView>(R.id.tvPosterTitle)
                     
+                    if (item is Channel || item is ProgramSearchResult) {
+                        val color = style.color(if (item is Channel) SearchType.LIVE else SearchType.PROGRAMS)
+                        ivLogo.background = style.panel(.055f, 6)
+                        holder.itemView.findViewById<ImageView>(R.id.searchPlay).setColorFilter(color)
+                        holder.itemView.findViewById<TextView>(R.id.searchSubtitle).apply {
+                            text = if (item is Channel) {
+                                val number = if (item.number > 0) "Channel ${item.number}" else "Live TV"
+                                val group = liveGroupNames[item.group]
+                                if (group.isNullOrBlank()) number else "$number   ·   $group"
+                            } else ChannelNameFormatter.format(context, (item as ProgramSearchResult).channel.name)
+                            setTextColor(ColorStateList(
+                                arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
+                                intArrayOf(Color.WHITE, color)))
+                        }
+                        configurePosterMarquee(holder, tvName)
+                    }
                     when (item) {
                         is Channel -> {
                             tvName.text = ChannelNameFormatter.format(holder.itemView.context, item.name)
-                            Glide.with(holder.itemView).load(item.logoUrl).into(ivLogo)
+                            Glide.with(holder.itemView).load(item.logoUrl).error(R.drawable.gs_search_tv).into(ivLogo)
                             holder.itemView.setOnClickListener { onChannelClick(item) }
                             holder.itemView.setOnLongClickListener {
                                 onChannelLongClick(item)
@@ -1406,8 +1383,8 @@ class SearchActivity : AppCompatActivity() {
                             }
                         }
                         is ProgramSearchResult -> {
-                            tvName.text = "${item.title}  -  ${ChannelNameFormatter.format(holder.itemView.context, item.channel.name)}"
-                            Glide.with(holder.itemView).load(item.channel.logoUrl).into(ivLogo)
+                            tvName.text = item.title
+                            Glide.with(holder.itemView).load(item.channel.logoUrl).error(R.drawable.gs_search_tv).into(ivLogo)
                             holder.itemView.setOnClickListener { onProgramClick(item) }
                             holder.itemView.setOnLongClickListener {
                                 onProgramClick(item)
@@ -1417,7 +1394,7 @@ class SearchActivity : AppCompatActivity() {
                         is XtreamVodStream -> {
                             tvName.text = item.name
                             configurePosterMarquee(holder, tvName)
-                            Glide.with(holder.itemView).load(item.streamIcon).override(130, 195).into(ivLogo)
+                            loadPoster(ivLogo, item.streamIcon, series = false)
                             holder.itemView.setOnClickListener { onMovieClick(item) }
                             holder.itemView.setOnLongClickListener {
                                 onMovieLongClick(item)
@@ -1427,7 +1404,7 @@ class SearchActivity : AppCompatActivity() {
                         is XtreamSeries -> {
                             tvName.text = item.name
                             configurePosterMarquee(holder, tvName)
-                            Glide.with(holder.itemView).load(item.cover).override(130, 195).into(ivLogo)
+                            loadPoster(ivLogo, item.cover, series = true)
                             holder.itemView.setOnClickListener { onSeriesClick(item) }
                             holder.itemView.setOnLongClickListener {
                                 onSeriesLongClick(item)
@@ -1447,8 +1424,11 @@ class SearchActivity : AppCompatActivity() {
                 setHorizontallyScrolling(true)
                 isSelected = holder.itemView.hasFocus()
             }
+            val subtitle = holder.itemView.findViewById<TextView>(R.id.searchSubtitle)
+            subtitle?.isSelected = holder.itemView.hasFocus()
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 titleView.isSelected = hasFocus
+                subtitle?.isSelected = hasFocus
             }
         }
 
@@ -1482,7 +1462,6 @@ class SearchActivity : AppCompatActivity() {
         private const val PLAYLIST_TYPE_XTREAM = "xtream"
         private const val PLAYLIST_TYPE_M3U = "m3u"
         private const val KEY_M3U_URL = "m3u_url"
-        private const val SEARCH_CATEGORY_CONCURRENCY = 2
     }
 
     private fun openMovieDetails(movie: XtreamVodStream) {

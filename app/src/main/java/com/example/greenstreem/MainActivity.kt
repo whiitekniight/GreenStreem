@@ -375,6 +375,7 @@ class MainActivity : FragmentActivity() {
 
     // In-memory caches
     private var cachedRawCategories: List<XtreamCategory>? = null
+    private var hasFullLiveCatalog = false
     private var cachedLiveStreams: Map<String, List<XtreamLiveStream>>? = null
     private var cachedVodStreams: Map<String, List<XtreamVodStream>>? = null
     private var cachedSeries: Map<String, List<XtreamSeries>>? = null
@@ -2779,7 +2780,8 @@ class MainActivity : FragmentActivity() {
 
     private fun launchSearchActivity() {
         player?.pause()
-        launchInternalActivity(Intent(this, SearchActivity::class.java))
+        val seed = SearchSeed(cachedLiveStreams, hasFullLiveCatalog, cachedVodStreams, cachedSeries, cachedM3uChannels)
+        launchInternalActivity(seed.attach(Intent(this, SearchActivity::class.java)))
         hoverHandler.postDelayed({
             if (suppressExitOnUserLeaveHint) player?.pause()
         }, 250L)
@@ -3782,6 +3784,7 @@ class MainActivity : FragmentActivity() {
             currentContentCall?.cancel()
             currentContentCall = null
             cachedRawCategories = null
+            hasFullLiveCatalog = false
             cachedLiveStreams = null
             cachedVodStreams = null
             cachedSeries = null
@@ -3841,6 +3844,7 @@ class MainActivity : FragmentActivity() {
                 override fun onResponse(call: Call<List<XtreamLiveStream>>, response: Response<List<XtreamLiveStream>>) {
                     if (response.isSuccessful) {
                         val allLiveStreams = response.body().orEmpty()
+                        hasFullLiveCatalog = allLiveStreams.isNotEmpty()
                         cachedLiveStreams = allLiveStreams.groupBy { it.categoryId ?: "" }
                         runOnUiThread {
                             syncCurrentLiveChannelFromCachedStreams()
