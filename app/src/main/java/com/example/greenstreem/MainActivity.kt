@@ -6591,6 +6591,16 @@ class MainActivity : FragmentActivity() {
                     if (event.action == KeyEvent.ACTION_DOWN &&
                         pageGuideAtBoundary(event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
                     ) return true
+                    // HorizontalScrollView can consume Left before Activity.onKeyDown.
+                    // Intercept the live boundary before Android focuses a clipped past card.
+                    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
+                        atLiveGuideBoundary()
+                    ) {
+                        guideFullscreenReturnChannelId = null
+                        persistCurrentLiveFocusedRowForCurrentCategory()
+                        returnToCategoriesOnly()
+                        return true
+                    }
                 }
             }
         }
@@ -7046,6 +7056,19 @@ class MainActivity : FragmentActivity() {
         val pos = rvContent.getChildAdapterPosition(rowView)
         if (pos == RecyclerView.NO_POSITION) return null
         return posterAdapter.getItemAt(pos)
+    }
+
+    private fun atLiveGuideBoundary(): Boolean {
+        val focused = currentFocus ?: return false
+        val row = focused.parent as? ViewGroup ?: return false
+        if (row.id != R.id.programsContainer) return false
+        fun listing(view: View) = (view.tag as? Pair<*, *>)?.second as? XtreamEpgListing
+        val previous = (row.indexOfChild(focused) - 1 downTo 0).asSequence()
+            .map { row.getChildAt(it) }.firstOrNull { it.isFocusable && it.visibility == View.VISIBLE }
+        return !EpgGuideRange.canStepLeft(
+            listing(focused)?.startTimestamp, previous?.let { listing(it)?.stopTimestamp },
+            System.currentTimeMillis() / 1000L
+        )
     }
 
     private fun hasFocusableProgramToLeft(focused: View): Boolean {

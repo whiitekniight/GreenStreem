@@ -6,6 +6,19 @@ import org.junit.Test
 class EpgGuideRangeTest {
     private val now = 1_790_000_000_000L
 
+    @Test fun leftFromLiveSkipsPreviousShowAtAndAfterRollover() {
+        assertFalse(EpgGuideRange.canStepLeft(1800, 1800, 1800))
+        assertFalse(EpgGuideRange.canStepLeft(1800, 1800, 2040))
+        assertFalse(EpgGuideRange.canStepLeft(1800, null, 2040))
+        assertFalse(EpgGuideRange.canStepLeft(null, 1800, 2040))
+    }
+
+    @Test fun leftFromFutureStepsBackToLiveButNotAcrossAnExpiredGap() {
+        assertTrue(EpgGuideRange.canStepLeft(3600, 3600, 2040))
+        assertTrue(EpgGuideRange.canStepLeft(5400, 5400, 2040))
+        assertFalse(EpgGuideRange.canStepLeft(3600, 1800, 2040))
+    }
+
     @Test fun markerTracksTimeAndHorizontalScrolling() {
         assertEquals(210, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000, 14, 0))
         assertEquals(212, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000 + 10_000, 14, 0))

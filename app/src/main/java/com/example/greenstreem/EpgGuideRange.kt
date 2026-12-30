@@ -6,6 +6,11 @@ object EpgGuideRange {
     const val PAGE_MINUTES = 180
     const val DAY_MS = 86_400_000L
 
+    /** Keep navigation through future shows, but exit the row at live TV. */
+    fun canStepLeft(startSeconds: Long?, previousEndSeconds: Long?, nowSeconds: Long): Boolean =
+        (startSeconds == null || startSeconds > nowSeconds) &&
+            (previousEndSeconds == null || previousEndSeconds > nowSeconds)
+
     /** Offset from the channel column. A negative result is outside the visible grid. */
     fun nowOffsetPx(startMs: Long, nowMs: Long, pxPerMinute: Int, scrollX: Int): Int {
         val elapsed = nowMs - startMs
