@@ -1,6 +1,6 @@
 {
-  "versionCode": 149,
-  "versionName": "1.10.13",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/ba3edcb280d9fff911db806a33ef5218d1bcead3/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "The guide stays steady as you scroll. From a live show, press Left for the channel and Left again for categories. Short boxes show titles instead of minutes. Future updates show download progress and a Retry button if interrupted."
+  "versionCode": 150,
+  "versionName": "1.10.14",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/9205d16aacd8de9a50642ec87e63105fe5fb9aed/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Search now shows results as each section loads. Choose Live TV, Programs, Movies or Series to see more. Search uses your theme and handles more spacing and title variations. If a section fails to load, select Retry."
 }
