@@ -541,21 +541,12 @@ class EpgRowAdapter(
 
     private fun bindRecordingMarker(view: View,tvTitle: TextView,title: String,channel: Channel,listing: XtreamEpgListing?) {
         val marker=listing?.let { program -> recordingMarkers.firstOrNull { it.channel==channel.name && it.start<program.stopTimestamp*1000 && it.end>program.startTimestamp*1000 } }
-        // A clipped half-hour show may still have a short name that fits.
+        // Let the two-line TV label ellipsize titles, even on short time slots.
         val width = view.layoutParams.width
         val label = when {
             !tvGuide || width >= view.context.dp(65) -> title
             width < view.context.dp(24) || listing == null -> "\u2022"
-            else -> {
-                val markerWidth = if (marker == null) 0f else tvTitle.paint.measureText("\u25cf ")
-                val available = width - view.paddingLeft - view.paddingRight - markerWidth
-                val minutes = ((listing.stopTimestamp - listing.startTimestamp) / 60).coerceAtLeast(1)
-                when {
-                    tvTitle.paint.measureText(title) <= available -> title
-                    tvTitle.paint.measureText("${minutes}m") <= available -> "${minutes}m"
-                    else -> "\u2022"
-                }
-            }
+            else -> title
         }
         tvTitle.text = if(marker==null) label else android.text.SpannableString("\u25cf $label").apply {
             setSpan(android.text.style.ForegroundColorSpan(Color.rgb(255,76,76)),0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
