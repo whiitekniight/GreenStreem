@@ -19,6 +19,19 @@ class EpgGuideRangeTest {
         assertFalse(EpgGuideRange.canStepLeft(3600, 1800, 2040))
     }
 
+    @Test fun verticalMovesFollowLiveMarkerAfterSmallHorizontalScroll() {
+        // 5:50 origin, viewport starts at 6:00, show changed at 6:07, now 6:15.
+        val live = 25 * 14
+        assertEquals(live, EpgGuideRange.verticalFocusX(10 * 14, live, 4))
+        assertEquals(live, EpgGuideRange.verticalFocusX(live, live, 4))
+        assertEquals(live, EpgGuideRange.verticalFocusX(0, live, 4))
+    }
+
+    @Test fun verticalMovesKeepFutureWindowWhenLiveMarkerIsOffscreen() {
+        assertEquals(704, EpgGuideRange.verticalFocusX(700, 350, 4))
+        assertEquals(704, EpgGuideRange.verticalFocusX(700, null, 4))
+    }
+
     @Test fun markerTracksTimeAndHorizontalScrolling() {
         assertEquals(210, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000, 14, 0))
         assertEquals(212, EpgGuideRange.nowOffsetPx(now, now + 15 * 60_000 + 10_000, 14, 0))

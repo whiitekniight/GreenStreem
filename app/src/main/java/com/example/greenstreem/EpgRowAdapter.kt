@@ -25,6 +25,7 @@ class EpgRowAdapter(
     private val tvGuide: Boolean,
     private val channelWidth: Int,
     private val rowHeight: Int,
+    private val restoreProgramFocus: (LinearLayout) -> View?,
     private val onProgramFocus: (Channel, XtreamEpgListing?) -> Unit,
     private val onProgramClick: (Channel, XtreamEpgListing?) -> Unit,
     private val onProgramLongClick: (Channel, XtreamEpgListing?) -> Unit,
@@ -206,6 +207,9 @@ class EpgRowAdapter(
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_epg_row, parent, false)
         val holder = VH(v)
         if (tvGuide) {
+            (holder.hsv as GuideRowScrollView).guideSync = sync
+            holder.hsv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVisibleCards(holder) }
+            holder.container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVisibleCards(holder) }
             v.layoutParams.height = rowHeight
             v.setBackgroundColor(0xff091220.toInt())
             holder.channelInfo.layoutParams.width = channelWidth
@@ -281,16 +285,36 @@ class EpgRowAdapter(
                 .into(holder.ivLogo)
 
             sync.register(holder.hsv)
-            holder.hsv.post { holder.hsv.scrollTo(sync.getCurrentX(), 0) }
+            holder.hsv.post {
+                holder.hsv.scrollTo(sync.getCurrentX(), 0)
+                if (tvGuide) fitVisibleCards(holder)
+            }
 
             holder.hsv.setOnScrollChangeListener { _, scrollX, _, _, _ ->
                 sync.notifyRowScrolled(holder.hsv, scrollX)
+                if (tvGuide) fitVisibleCards(holder)
             }
             val showOptions = View.OnLongClickListener {
                 if (!visibilityEditMode) onProgramLongClick(channel, null)
                 true
             }
             holder.itemView.setOnLongClickListener(showOptions)
+            if (tvGuide) {
+                holder.channelInfo.isFocusable = true
+                holder.channelInfo.setOnFocusChangeListener { _, selected ->
+                    updateChannelFocusStyle(holder, holder.bindingAdapterPosition)
+                    if (selected) {
+                        val now = System.currentTimeMillis() / 1000L
+                        val live = channelPrograms[channel.id.toInt()]?.firstOrNull {
+                            it.startTimestamp <= now && now < it.stopTimestamp
+                        }
+                        onProgramFocus(channel, live)
+                    }
+                }
+                holder.channelInfo.setOnClickListener {
+                    if (visibilityEditMode) onVisibilityToggleClick(channel) else onProgramClick(channel, null)
+                }
+            }
             holder.channelInfo.setOnLongClickListener(showOptions)
             holder.tvName.setOnLongClickListener(showOptions)
             holder.ivLogo.setOnLongClickListener(showOptions)
@@ -363,7 +387,10 @@ class EpgRowAdapter(
         holder.itemView.isSelected = focused
         if (tvGuide) {
             val base = 0xff122137.toInt()
-            holder.channelInfo.setBackgroundColor(if (focused)
+            holder.channelInfo.background = if (holder.channelInfo.isFocused) {
+                val context = holder.itemView.context
+                AppearanceTheme.panel(context, 0.85f, 5).apply { setStroke(context.dp(2), Color.WHITE) }
+            } else android.graphics.drawable.ColorDrawable(if (focused)
                 androidx.core.graphics.ColorUtils.blendARGB(base, accent, 0.24f) else base)
         } else holder.channelInfo.background = null
 
@@ -418,6 +445,7 @@ class EpgRowAdapter(
         if (holder.container.childCount > blockCount) {
             holder.container.removeViews(blockCount, holder.container.childCount - blockCount)
         }
+        if (tvGuide && isEpgUpdateOnly) holder.container.post { fitVisibleCards(holder) }
         if (restoreFocusAfterPlaceholder) {
             // Binding can happen while RecyclerView is computing its layout. A
             // synchronous focus request fires the row-focus listener, which
@@ -425,10 +453,10 @@ class EpgRowAdapter(
             // the next UI pass, after the current layout has completed.
             val boundChannelId = holder.boundChannelId
             holder.container.post {
-                if (holder.boundChannelId == boundChannelId && holder.itemView.isAttachedToWindow) {
-                    holder.container.children
-                        .firstOrNull { it.isFocusable }
-                        ?.requestFocus()
+                if (holder.boundChannelId == boundChannelId && holder.itemView.isAttachedToWindow &&
+                    holder.container.hasFocus()
+                ) {
+                    restoreProgramFocus(holder.container)?.requestFocus()
                 }
             }
         }
@@ -616,15 +644,41 @@ class EpgRowAdapter(
         if (view.parent == null) container.addView(view)
     }
 
-    private fun applyCardPadding(view: View) {
-        val width = view.layoutParams.width
+    // Keep the full time slot for focus navigation. Only inset its paint and text.
+    private fun fitVisibleCards(holder: VH) {
+        val viewport = holder.hsv
+        if (viewport.width <= 0) return
+        for (i in 0 until holder.container.childCount) {
+            val card = holder.container.getChildAt(i)
+            if (card.right > viewport.scrollX && card.left < viewport.scrollX + viewport.width) {
+                applyCardPadding(card)
+            }
+        }
+    }
+
+    private fun applyCardPadding(view: View, newCard: GradientDrawable? = null) {
+        val viewport = view.parent?.parent as? HorizontalScrollView
+        // Initial binding precedes the assignment of the time slot's pixel width.
+        val full = view.layoutParams.width.coerceAtLeast(1)
+        val scroll = viewport?.scrollX ?: 0
+        val extent = viewport?.width ?: 0
+        val left = (scroll - view.left).coerceIn(0, full)
+        val right = (view.left + full - scroll - extent).coerceIn(0, full)
+        val visible = extent > 0 && left + right < full
+        val cutStart = if (visible) left else 0
+        val cutEnd = if (visible) right else 0
+        val width = full - cutStart - cutEnd
         val pad = view.context.dp(when {
             width < view.context.dp(36) -> 2
             width < view.context.dp(65) -> 4
             width < view.context.dp(90) -> 5
             else -> 10
         })
-        view.setPadding(pad, 0, pad, 0)
+        if (newCard == null && view.paddingLeft == pad + cutStart && view.paddingRight == pad + cutEnd) return
+        val card = newCard ?: (view.background as? android.graphics.drawable.InsetDrawable)?.drawable ?: return
+        val gap = view.context.dp(1)
+        view.background = android.graphics.drawable.InsetDrawable(card, cutStart + gap, gap, cutEnd + gap, gap)
+        view.setPadding(cutStart + pad, 0, cutEnd + pad, 0)
     }
 
     private fun applyProgramFocusStyle(view: View, focused: Boolean) {
@@ -648,8 +702,7 @@ class EpgRowAdapter(
                 cornerRadius = context.dp(5).toFloat()
             }
             if (focused) card.setStroke(context.dp(2), Color.WHITE)
-            view.background = android.graphics.drawable.InsetDrawable(card, context.dp(1))
-            applyCardPadding(view)
+            applyCardPadding(view, card)
             (view as TextView).setTextColor(when {
                 focused || live -> Color.WHITE
                 listing == null -> 0xff91a5be.toInt()

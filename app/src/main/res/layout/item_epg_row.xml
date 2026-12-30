@@ -81,7 +81,7 @@
     </LinearLayout>
 
     <!-- Right: Programs (Horizontally Scrollable) -->
-    <HorizontalScrollView
+    <com.example.greenstreem.GuideRowScrollView
         android:id="@+id/hsvRow"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -94,6 +94,6 @@
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:orientation="horizontal" />
-    </HorizontalScrollView>
+    </com.example.greenstreem.GuideRowScrollView>
 
 </LinearLayout>

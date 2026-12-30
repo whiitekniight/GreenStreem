@@ -11,6 +11,10 @@ object EpgGuideRange {
         (startSeconds == null || startSeconds > nowSeconds) &&
             (previousEndSeconds == null || previousEndSeconds > nowSeconds)
 
+    // The marker and scroll offset are both in guide content coordinates.
+    fun verticalFocusX(scrollX: Int, liveX: Int?, inset: Int): Int =
+        if (liveX != null && liveX >= scrollX) liveX else scrollX + inset
+
     /** Offset from the channel column. A negative result is outside the visible grid. */
     fun nowOffsetPx(startMs: Long, nowMs: Long, pxPerMinute: Int, scrollX: Int): Int {
         val elapsed = nowMs - startMs

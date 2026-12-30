@@ -698,8 +698,19 @@ class MainActivity : FragmentActivity() {
         }
 
         epgAdapter = EpgRowAdapter(epgPxPerMinute, epgScrollSync, isTvUiMode(), guideChannelWidth, dp(guideRowDp),
+            restoreProgramFocus = { container ->
+                findFocusableProgramForTimelineX(container, guideFocusAnchorX())
+            },
             onProgramFocus = { channel, listing ->
                 val now = System.currentTimeMillis()
+                // Keep the same lead-in on every live row, regardless of the show's width.
+                // Only explicit horizontal browsing may move away from this origin.
+                if (isTvUiMode() && currentState == UiState.EPG_GRID && guideBrowseStartMs == null &&
+                    listing != null && now / 1000L in listing.startTimestamp until listing.stopTimestamp &&
+                    (epgScrollSync.heldOffset == null || epgScrollSync.getCurrentX() <= guideCursorInsetPx())
+                ) {
+                    epgScrollSync.holdLiveOrigin()
+                }
                 val pos = epgAdapter.getPositionForChannelId(channel.id)
                 if (currentMode == ContentMode.LIVE_TV &&
                     currentState == UiState.EPG_GRID &&
@@ -3020,7 +3031,8 @@ class MainActivity : FragmentActivity() {
             val token = epgFocusRequestToken
             rvContent.post {
                 if (token == epgFocusRequestToken && currentState == UiState.EPG_GRID) {
-                    focusEpgRowAt(restoreRow, preservedHorizontalScrollX = epgScrollSync.getCurrentX())
+                    focusEpgRowAt(restoreRow, preservedHorizontalScrollX = epgScrollSync.getCurrentX(),
+                        focusChannel = currentFocus?.id == R.id.channelInfoContainer)
                 }
             }
         }
@@ -6587,19 +6599,36 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    epgScrollSync.releaseHorizontalPosition()
+                    if (currentFocus?.id == R.id.channelInfoContainer) {
+                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                focusEpgRowAt(resolveFocusedEpgRowPosition(),
+                                    preservedHorizontalScrollX = epgScrollSync.getCurrentX())
+                            } else {
+                                guideFullscreenReturnChannelId = null
+                                persistCurrentLiveFocusedRowForCurrentCategory()
+                                returnToCategoriesOnly()
+                            }
+                        }
+                        return true
+                    }
+                    if (event.action == KeyEvent.ACTION_DOWN) epgScrollSync.releaseHorizontalPosition()
                     if (event.action == KeyEvent.ACTION_DOWN &&
                         pageGuideAtBoundary(event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
                     ) return true
                     // HorizontalScrollView can consume Left before Activity.onKeyDown.
                     // Intercept the live boundary before Android focuses a clipped past card.
                     if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
-                        atLiveGuideBoundary()
+                        isTvUiMode() && atLiveGuideBoundary()
                     ) {
-                        guideFullscreenReturnChannelId = null
-                        persistCurrentLiveFocusedRowForCurrentCategory()
-                        returnToCategoriesOnly()
-                        return true
+                        val channelCell = currentFocus?.let { rvContent.findContainingItemView(it) }
+                            ?.findViewById<View>(R.id.channelInfoContainer)
+                        if (channelCell != null) {
+                            epgScrollSync.holdHorizontalPosition()
+                            ++epgFocusRequestToken
+                            pendingEpgFocusPosition = null
+                            if (channelCell.requestFocus()) return true
+                        }
                     }
                 }
             }
@@ -7065,7 +7094,7 @@ class MainActivity : FragmentActivity() {
         fun listing(view: View) = (view.tag as? Pair<*, *>)?.second as? XtreamEpgListing
         val previous = (row.indexOfChild(focused) - 1 downTo 0).asSequence()
             .map { row.getChildAt(it) }.firstOrNull { it.isFocusable && it.visibility == View.VISIBLE }
-        return !EpgGuideRange.canStepLeft(
+        return previous == null || !EpgGuideRange.canStepLeft(
             listing(focused)?.startTimestamp, previous?.let { listing(it)?.stopTimestamp },
             System.currentTimeMillis() / 1000L
         )
@@ -7144,6 +7173,7 @@ class MainActivity : FragmentActivity() {
         focusEpgRowAt(
             position = targetPos,
             timelineX = guideFocusAnchorX(),
+            focusChannel = currentFocus?.id == R.id.channelInfoContainer,
             preservedHorizontalScrollX = horizontalScrollX
         )
         return true
@@ -7209,7 +7239,8 @@ class MainActivity : FragmentActivity() {
         requestToken: Int = -1,
         alignTop: Boolean = false,
         timelineX: Int? = null,
-        preservedHorizontalScrollX: Int? = null
+        preservedHorizontalScrollX: Int? = null,
+        focusChannel: Boolean = false
     ) {
         val token = if (requestToken == -1) {
             ++epgFocusRequestToken
@@ -7227,6 +7258,7 @@ class MainActivity : FragmentActivity() {
                             requestToken = token,
                             alignTop = alignTop,
                             timelineX = timelineX,
+                            focusChannel = focusChannel,
                             preservedHorizontalScrollX = preservedHorizontalScrollX
                         )
                     }
@@ -7265,6 +7297,7 @@ class MainActivity : FragmentActivity() {
                                 requestToken = token,
                                 alignTop = alignTop,
                                 timelineX = timelineX,
+                                focusChannel = focusChannel,
                                 preservedHorizontalScrollX = preservedHorizontalScrollX
                             )
                         }
@@ -7274,8 +7307,8 @@ class MainActivity : FragmentActivity() {
                 return@post
             }
             val targetTimelineX = timelineX ?: guideFocusAnchorX()
-            val focusTarget = findFocusableProgramForTimelineX(holder.container, targetTimelineX)
-                ?: holder.itemView
+            val focusTarget = if (focusChannel) holder.channelInfo else
+                findFocusableProgramForTimelineX(holder.container, targetTimelineX) ?: holder.itemView
             if (token == epgFocusRequestToken) {
                 val focusAccepted = focusTarget.requestFocus()
                 if (focusAccepted) pendingEpgFocusPosition = null
@@ -7306,8 +7339,8 @@ class MainActivity : FragmentActivity() {
 
     private fun guideFocusAnchorX(): Int {
         val scroll = epgScrollSync.getCurrentX().coerceAtLeast(0)
-        if (scroll == 0) return guideCursorInsetPx()
-        return scroll + dp(GUIDE_CURSOR_INSET_DP)
+        val liveX = if (isTvUiMode() && guideBrowseStartMs == null) guideCursorInsetPx() else null
+        return EpgGuideRange.verticalFocusX(scroll, liveX, dp(GUIDE_CURSOR_INSET_DP))
     }
 
     private fun guideCursorInsetPx(): Int {
@@ -7331,6 +7364,15 @@ class MainActivity : FragmentActivity() {
     private fun findFocusableProgramForTimelineX(container: LinearLayout, timelineX: Int): View? {
         val childCount = container.childCount
         if (childCount <= 0) return null
+        // Use actual airtimes near the live marker to avoid pixel rounding at a boundary.
+        if (isTvUiMode() && guideBrowseStartMs == null && epgScrollSync.getCurrentX() <= guideCursorInsetPx()) {
+            val now = System.currentTimeMillis() / 1000L
+            for (i in 0 until childCount) {
+                val card = container.getChildAt(i)
+                val program = (card.tag as? Pair<*, *>)?.second as? XtreamEpgListing ?: continue
+                if (card.isFocusable && program.startTimestamp <= now && now < program.stopTimestamp) return card
+            }
+        }
         val preferredIndex = findProgramIndexForTimelineX(container, timelineX)
         val preferred = container.getChildAt(preferredIndex)
         if (preferred?.isFocusable == true) return preferred
