@@ -1,6 +1,6 @@
 {
-  "versionCode": 148,
-  "versionName": "1.10.12",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/3224433eac48a51a5f9362f03654561609d7e976/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "The live TV guide opens faster. Saved listings near your channel appear first while the rest of the guide loads in the background."
+  "versionCode": 149,
+  "versionName": "1.10.13",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/ba3edcb280d9fff911db806a33ef5218d1bcead3/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "The guide stays steady as you scroll. From a live show, press Left for the channel and Left again for categories. Short boxes show titles instead of minutes. Future updates show download progress and a Retry button if interrupted."
 }
