@@ -15,10 +15,35 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
     private var permissionUi=false
     private var storageProbe=false
     private var fallbackUi=false
-    override fun onCreate(arguments: android.os.Bundle?) { castVodUi=arguments?.getString("castVodUi")=="true"; fullscreenUi=arguments?.getString("fullscreenUi")=="true"; nextEpisodeUi=arguments?.getString("nextEpisodeUi")=="true"; latestPause=arguments?.getString("latestPause")=="true"; latestUi=arguments?.getString("latestUi")=="true" || latestPause; recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
+    private var argumentsForLibrary = false
+    private var argumentsForCasts = false
+    private var seriesFixture: String? = null
+    override fun onCreate(arguments: android.os.Bundle?) {
+        seriesFixture = arguments?.getString("seriesFixture")
+        argumentsForLibrary = arguments?.getString("libraryUi") == "true"
+        argumentsForCasts = arguments?.getString("castFiles") == "true"
+        castVodUi=arguments?.getString("castVodUi")=="true"; fullscreenUi=arguments?.getString("fullscreenUi")=="true"; nextEpisodeUi=arguments?.getString("nextEpisodeUi")=="true"; latestPause=arguments?.getString("latestPause")=="true"; latestUi=arguments?.getString("latestUi")=="true" || latestPause; recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
     override fun onStart() {
         val result=android.os.Bundle()
         try {
+            seriesFixture?.let {
+                SeriesRecordingChecks(this).run(it)
+                result.putString("stream", "PASS: episode matching, refresh, fallback, device and server Keep/Delete, successor preserved")
+                finish(-1, result)
+                return
+            }
+            if (argumentsForLibrary) {
+                LibraryPlayerChecks(this).run()
+                result.putString("stream", "PASS: Display menu, scoped Movies and Series, global Search")
+                finish(-1, result)
+                return
+            }
+            if (argumentsForCasts) {
+                CastFileChecks(this).run()
+                result.putString("stream", "PASS: recording metadata, ranges, continuous and HLS compatibility playback")
+                finish(-1, result)
+                return
+            }
             if(castVodUi) { CastVodChecks(this).run() }
             else if(fullscreenUi) { FullscreenInsetsChecks(this).run() }
             else if(nextEpisodeUi) { NextEpisodeChecks(this).run() }

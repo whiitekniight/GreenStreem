@@ -54,7 +54,17 @@ class SearchActivity : AppCompatActivity() {
     private val movies = SearchSection<XtreamVodStream>(SearchType.MOVIES)
     private val series = SearchSection<XtreamSeries>(SearchType.SERIES)
     private val programs = SearchSection<ProgramSearchResult>(SearchType.PROGRAMS)
-    private val sections = listOf(live, programs, movies, series)
+    private val library by lazy {
+        when (intent.getStringExtra(EXTRA_LIBRARY)) {
+            SearchType.MOVIES.name -> SearchType.MOVIES
+            SearchType.SERIES.name -> SearchType.SERIES
+            else -> null
+        }
+    }
+    private val recentKey get() = library?.let { "${KEY_RECENT_SEARCHES}_${it.name}" } ?: KEY_RECENT_SEARCHES
+    private val sections by lazy {
+        listOf(live, programs, movies, series).filter { library == null || it.type == library }
+    }
     private val seed by lazy { SearchSeed.take(intent) }
     private val loads = mutableMapOf<SearchType, Job>()
     private val scans = mutableMapOf<SearchType, Job>()
@@ -98,7 +108,7 @@ class SearchActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.etSearch)
         rvResults = findViewById(R.id.rvSearchResults)
         
-        selectedType = savedInstanceState?.getString("search_filter")?.let { name ->
+        selectedType = library ?: savedInstanceState?.getString("search_filter")?.let { name ->
             SearchType.entries.firstOrNull { it.name == name }
         }
         val widthDp = resources.configuration.screenWidthDp
@@ -171,7 +181,10 @@ class SearchActivity : AppCompatActivity() {
         etSearch.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN) {
                 hideKeyboard()
-                filters[selectedType]?.requestFocus()
+                if (library != null) {
+                    val retry = findViewById<View>(R.id.searchRetry)
+                    if (retry.isShown) retry.requestFocus() else focusFirstSearchItem()
+                } else filters[selectedType]?.requestFocus()
                 true
             } else false
         }
@@ -188,7 +201,11 @@ class SearchActivity : AppCompatActivity() {
         findViewById<View>(R.id.searchBanner).background = style.panel(.96f, 14)
         findViewById<View>(R.id.tvSearchTitle).visibility = if (wide) View.VISIBLE else View.GONE
         etSearch.background = style.control(input = true)
-        if (!wide) etSearch.hint = "Search your library"
+        if (library != null) {
+            findViewById<TextView>(R.id.tvSearchTitle).text = library?.label
+            etSearch.hint = if (library == SearchType.MOVIES) "Search movies" else "Search TV series"
+            findViewById<View>(R.id.searchFilterScroll).visibility = View.GONE
+        } else if (!wide) etSearch.hint = "Search your library"
         findViewById<ProgressBar>(R.id.searchProgress).indeterminateTintList = ColorStateList.valueOf(style.highlight)
         findViewById<View>(R.id.clearSearch).apply {
             background = style.control()
@@ -207,7 +224,7 @@ class SearchActivity : AppCompatActivity() {
             }
         }
         val bar = findViewById<LinearLayout>(R.id.searchFilters)
-        for (type in listOf(null) + SearchType.entries) {
+        if (library == null) for (type in listOf(null) + SearchType.entries) {
             val chip = TextView(this).apply {
                 text = type?.label ?: "All"
                 textSize = 14f
@@ -273,6 +290,7 @@ class SearchActivity : AppCompatActivity() {
             hasActiveSearch && preview -> "$countText   ·   Top matches below. Choose a tab for more."
             hasActiveSearch && count > 0 -> countText
             hasActiveSearch && failed.isNotEmpty() -> "Search incomplete"
+            hasActiveSearch && library != null -> "No matches in ${library?.label}. Try fewer words."
             hasActiveSearch && selectedType != null -> "No matches in ${selectedType?.label}. Try All."
             hasActiveSearch -> "No matches. Try fewer words or check the spelling."
             pending.isNotEmpty() -> "Loading $loading…"
@@ -317,7 +335,7 @@ class SearchActivity : AppCompatActivity() {
         val seed = this.seed
         val user = XtreamManager.username
         val pass = XtreamManager.password
-        launchLoad(live) {
+        if (library == null) launchLoad(live) {
             if (service == null) return@launchLoad false
             loadSearchCatalog(seed?.live?.get(), seed?.completeLive == true,
                 { service.getLiveStreams(user, pass, it) }, { service.getLiveCategories(user, pass) },
@@ -335,13 +353,13 @@ class SearchActivity : AppCompatActivity() {
                 }) { it.name }
             }
         }
-        launchLoad(movies) {
+        if (library == null || library == SearchType.MOVIES) launchLoad(movies) {
             if (service == null) return@launchLoad false
             loadSearchCatalog(seed?.movies?.get(), true,
                 { service.getVodStreams(user, pass, it) }, { service.getVodCategories(user, pass) },
                 { it.streamId }, { it.categoryId }) { index(movies, it) { row -> row.name } }
         }
-        launchLoad(series) {
+        if (library == null || library == SearchType.SERIES) launchLoad(series) {
             if (service == null) return@launchLoad false
             loadSearchCatalog(seed?.series?.get(), true,
                 { service.getSeries(user, pass, it) }, { service.getSeriesCategories(user, pass) },
@@ -372,7 +390,7 @@ class SearchActivity : AppCompatActivity() {
                         other.failed = !ok
                     }
                 }
-                loadPrograms()
+                if (library == null) loadPrograms()
             }
             if (section.batches.isEmpty()) section.results = emptyList()
             renderResults()
@@ -414,7 +432,7 @@ class SearchActivity : AppCompatActivity() {
 
     private fun loadM3u() {
         if (live.loaded || loads[SearchType.LIVE]?.isActive == true) {
-            if (live.loaded) loadPrograms()
+            if (library == null && live.loaded) loadPrograms()
             return
         }
         for (section in listOf(movies, series)) {
@@ -440,10 +458,10 @@ class SearchActivity : AppCompatActivity() {
                 val group = channel.group
                 when {
                     url.contains("/live/", ignoreCase = true) -> channels.add(channel)
-                    isM3uMovieEntry(name, group, url) -> vod.add(XtreamVodStream(
+                    isM3uMovieEntry(name, group, url) -> if (library != SearchType.SERIES) vod.add(XtreamVodStream(
                         vod.size + 1, name, stableIdForM3uUrl(url), channel.logoUrl, group,
                         url.substringBefore('?').substringAfterLast('.', "").takeIf { it.length in 2..5 }, url))
-                    isM3uSeriesEntry(name, group, url) -> {
+                    isM3uSeriesEntry(name, group, url) -> if (library != SearchType.MOVIES) {
                         val title = m3uSeriesTitle(name)
                         val key = normalizedSeriesKey(title)
                         if (key.isNotBlank()) shows.getOrPut(key) {
@@ -454,7 +472,7 @@ class SearchActivity : AppCompatActivity() {
                     else -> channels.add(channel)
                 }
             }
-            index(live, channels.distinctBy { it.streamUrl }) { it.name }
+            if (library == null) index(live, channels.distinctBy { it.streamUrl }) { it.name }
             index(movies, vod.distinctBy { it.directUrl }) { it.name }
             index(series, shows.values.toList()) { it.name }
             rows.isNotEmpty()
@@ -518,7 +536,7 @@ class SearchActivity : AppCompatActivity() {
         }
         if (target == RecyclerView.NO_POSITION) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                filters[selectedType]?.requestFocus()
+                (filters[selectedType] ?: etSearch).requestFocus()
             }
             return true
         }
@@ -729,7 +747,7 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun loadRecentQueries(): List<String> {
-        return prefs.getString(KEY_RECENT_SEARCHES, "")
+        return prefs.getString(recentKey, "")
             .orEmpty()
             .split("|")
             .map { it.trim() }
@@ -745,7 +763,7 @@ class SearchActivity : AppCompatActivity() {
         next.add(query)
         next.addAll(recentQueries.filterNot { it.equals(query, ignoreCase = true) })
         recentQueries = next.take(MAX_RECENT_SEARCHES).toMutableList()
-        prefs.edit().putString(KEY_RECENT_SEARCHES, recentQueries.joinToString("|")).apply()
+        prefs.edit().putString(recentKey, recentQueries.joinToString("|")).apply()
         if (!hasActiveSearch) {
             searchAdapter.setRecentQueries(recentQueries)
         }
@@ -755,7 +773,7 @@ class SearchActivity : AppCompatActivity() {
         recentQueries = recentQueries
             .filterNot { it.equals(query, ignoreCase = true) }
             .toMutableList()
-        prefs.edit().putString(KEY_RECENT_SEARCHES, recentQueries.joinToString("|")).apply()
+        prefs.edit().putString(recentKey, recentQueries.joinToString("|")).apply()
         searchAdapter.setRecentQueries(recentQueries)
         Toast.makeText(this, "Search removed", Toast.LENGTH_SHORT).show()
     }
@@ -766,7 +784,7 @@ class SearchActivity : AppCompatActivity() {
             .setMessage("This removes all saved search history.")
             .setPositiveButton("Clear") { _, _ ->
                 recentQueries.clear()
-                prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+                prefs.edit().remove(recentKey).apply()
                 etSearch.setText("")
                 hasActiveSearch = false
                 searchAdapter.setRecentQueries(recentQueries)
@@ -1451,6 +1469,7 @@ class SearchActivity : AppCompatActivity() {
     }
 
     companion object {
+        internal const val EXTRA_LIBRARY = "search_library"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_MOVIE_PLAYER_MODE = "player_movie_player_mode"
         private const val KEY_MY_LIST_MOVIES = "my_list_movie_ids"

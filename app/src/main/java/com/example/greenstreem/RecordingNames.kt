@@ -36,18 +36,21 @@ internal object RecordingNames {
         ) text.take(end) else ""
     }
 
-    fun episode(title:String,desc:String,start:Long):Name {
-        val folder=segment(title.substringBeforeMatch())
+    fun subtitle(title: String, desc: String): String? {
         val first=desc.substringBefore('\n').trim()
-        val match=number.find(first) ?: number.find(title)
-        val code=match?.let { parseCode(it.value) }
-        val date=SimpleDateFormat("yyyy-MM-dd HHmm",Locale.US).format(Date(start))
-        val subtitle=when {
+        return when {
             number.containsMatchIn(first) -> first.substringAfter(number.find(first)!!.value).trimStart(' ',':','-','·','–').substringBefore(" | ").let(::episodeLabel)
             number.containsMatchIn(title) -> title.substringAfter(number.find(title)!!.value).trimStart(' ',':','-','·','–')
             '\n' in desc -> first
             else -> ""
         }.takeIf { it.length in 1..90 && it!=title && !it.endsWith(".") }
+    }
+    fun episode(title:String,desc:String,start:Long):Name {
+        val folder=segment(SeriesAirings.showTitle(title))
+        val details=SeriesAirings.identify(title,desc)
+        val code=details.number
+        val date=SimpleDateFormat("yyyy-MM-dd HHmm",Locale.US).format(Date(start))
+        val subtitle=details.subtitle.takeIf { it.isNotBlank() }
         val suffix=subtitle?.let { segment(it) } ?: folder
         return Name(folder,(code ?: date)+" - "+suffix+".ts")
     }

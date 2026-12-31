@@ -25,9 +25,41 @@ class SeriesAiringsTest {
         assertEquals(listOf(show(200)),SeriesAirings.matches("The First 48",slots,120,200))
         assertEquals(0,SeriesAirings.matches("",slots,0,0).size)
     }
-    @Test fun includesLiveAndConsecutiveReruns() {
+    @Test fun keepsDistinctTimesWhenGuideOnlyProvidesShowName() {
         val slots=listOf(show(100),show(200),show(300))
         assertEquals(slots,SeriesAirings.matches("the first 48",slots,150,100))
+    }
+
+    @Test fun goldRushUsesEpisodeNumbersEvenWhenEmbeddedInDescription() {
+        val a = show(100,"Gold Rush : Rocky's Rally Cry").copy(description="S17E11 - Gold Rush Rocky's Rally Cry")
+        val b = show(200,"Gold Rush : Drill, Tony, Drill ᴺᵉʷ").copy(description="S17 E12")
+        val c = show(300,"Gold Rush : Foremen of Fortune [New]").copy(description="Season 17 Episode 13")
+        val slots = listOf(a.copy(start=600,end=700),b,a,c,a.copy(start=500,end=600,title="Gold Rush : Rocky’s Rally Cry"))
+        assertEquals(listOf(a,b,c),SeriesAirings.matches(a.title,slots,50,100))
+        assertEquals("Gold Rush",SeriesAirings.showTitle(a.title))
+        assertEquals("S17E11",a.episode.number)
+        assertEquals("S17E11 - Rocky's Rally Cry.ts",RecordingNames.episode(a.title,a.description,a.start).file)
+        assertEquals(a.episode.key,SeriesAirings.identify(a.recordingTitle()).key)
+    }
+
+    @Test fun honorsExistingRecordingsAndDoesNotMergeDistinctSeasons() {
+        val seen=SeriesAirings.Index()
+        seen.add(SeriesAirings.identify("Example","S01E02 - Home"))
+        val same=show(200,"Example S1 E2 - Updated subtitle")
+        val other=show(300,"Example S2 E2 - Home")
+        val extra=show(400,"Example").copy(description="S02E03 - Home")
+        assertEquals(listOf(other,extra),SeriesAirings.matches("Example",listOf(same,other,extra),0,0,seen))
+        assertEquals(false,seen.contains(SeriesAirings.identify("Other S01E02")))
+    }
+
+    @Test fun matchingSubtitlesAreUsefulWithoutNumbers() {
+        val first=show(100,"Gold Rush : Rocky's Rally Cry")
+        val repeat=show(200,"Gold Rush : Rocky’s Rally Cry (Repeat)")
+        val next=show(300,"Gold Rush : Foremen of Fortune")
+        assertEquals(listOf(first,next), SeriesAirings.matches("Gold Rush",listOf(first,repeat,next),0,0))
+        val plain=show(400,"Example").copy(description="The Call\nSome synopsis.")
+        assertEquals(plain.episode.key,SeriesAirings.identify(plain.recordingTitle()).key)
+        assertEquals(listOf(plain),SeriesAirings.matches("Example",listOf(plain,plain.copy(start=600,end=700)),0,0))
     }
 
     @Test fun zeroBasedXmlGuideAndSubtitle() {

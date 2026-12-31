@@ -60,7 +60,8 @@ internal class PriorityFeedbackChecks(private val i: Instrumentation) {
             waitFor("Test groups did not load") { ui { rows.adapter?.itemCount==100 && rows.findViewHolderForAdapterPosition(0)!=null } }
             fun checked(position: Int)=ui { rows.findViewHolderForAdapterPosition(position)?.itemView?.findViewById<SwitchCompat>(R.id.swGroupVisible)?.isChecked }
             ui { for(pos in 0..2) rows.findViewHolderForAdapterPosition(pos)!!.itemView.findViewById<SwitchCompat>(R.id.swGroupVisible).isChecked=false }
-            waitFor("Group changes were not saved") { runBlocking { (1..3).all { AppDatabase.getDatabase(c).groupDao().isGroupHidden("Feedback group $it") } } }
+            val scope = PlaylistEditor(c, PlaylistEditor.profile(c, null)).scopeId
+            waitFor("Group changes were not saved") { runBlocking { (1..3).all { AppDatabase.getDatabase(c).groupDao().isGroupHidden("Feedback group $it", scope) } } }
             ui { rows.scrollToPosition(99) };waitFor("Group list did not scroll") { ui { rows.findViewHolderForAdapterPosition(99)!=null } }
             ui { rows.recycledViewPool.clear();rows.scrollToPosition(0) }
             waitFor("Group list did not return") { checked(0)!=null }

@@ -205,20 +205,21 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
             CastMediaRelayService.stop(activity);error("The stream took too long to prepare. Please try again.")
         }
         if(media.relay!=null) {
-            CastMediaRelayService.begin(activity.applicationContext,media.relay)
+            val relay = withContext(Dispatchers.IO) { media.relay.inspect(activity.applicationContext, !google) }
+            CastMediaRelayService.begin(activity.applicationContext,relay)
             repeat(40) {
-                val url=runCatching { CastMediaRelayService.url() }.getOrNull()
-                if(url!=null) return media.copy(url=url,headers=emptyMap())
+                val url=withContext(Dispatchers.IO) { CastMediaRelayService.url(renderer?.endpoint) }
+                if(url!=null) return media.copy(url=url,headers=emptyMap(),proxied=true,mimeHint=relay.contentType)
                 delay(100)
             }
             error("Could not cast this recording. Check storage and Wi-Fi.")
         }
-        // Progressive DLNA movies use a seekable LAN URL so the app handles provider headers/HTTPS redirects.
-        if(!google && !media.live && renderer!=null &&
+        // Both receivers need the same authenticated requests as the built-in player.
+        if(!media.live && (google || renderer!=null) &&
             java.net.URI(media.url).path.orEmpty().substringAfterLast('.').lowercase() !in listOf("m3u8","mpd")) {
             message("Preparing movie for your TV…")
             CastMediaRelayService.releaseMovieConnection()
-            val relay=CastVodRelay(media)
+            val relay=CastVodRelay(media, dlna = !google)
             try {
                 val info=coroutineScope {
                     val probe=async(Dispatchers.IO) { relay.probe() }
@@ -226,7 +227,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 }
                 CastMediaRelayService.beginVod(activity.applicationContext,relay)
                 repeat(40) {
-                    val url=withContext(Dispatchers.IO) { CastMediaRelayService.vodUrl(renderer.endpoint) }
+                    val url=withContext(Dispatchers.IO) { CastMediaRelayService.vodUrl(renderer?.endpoint) }
                     if(url!=null)return media.copy(url=url,headers=emptyMap(),googleUrl=null,proxied=true,mimeHint=info.mime)
                     delay(100)
                 }
@@ -236,6 +237,36 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         require(android.net.Uri.parse(media.url).scheme in listOf("http","https")) { "This source cannot be cast" }
         return media
     }
+    private fun canRepackage(file: CastSupport.Media) = !file.live && file.proxied &&
+        file.url.substringAfterLast('.') in setOf("mp4", "mkv", "ts")
+
+    private suspend fun compatibleFile(file: CastSupport.Media, renderer: DlnaCasting.Device? = null): CastSupport.Media {
+        message("Trying a TV-compatible audio and video stream…")
+        CastMediaRelayService.compatible(activity.applicationContext, file)
+        repeat(250) {
+            val url = withContext(Dispatchers.IO) { CastMediaRelayService.liveUrl(renderer == null, renderer?.endpoint) }
+            if (url != null) return file.copy(url = url, position = 0,
+                mimeHint = if (renderer == null) "application/x-mpegURL" else "video/mpeg")
+            delay(100)
+        }
+        error("This video took too long to prepare for the TV.")
+    }
+
+    private suspend fun startDlna(device: DlnaCasting.Device, file: CastSupport.Media): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                DlnaCasting.load(device, file)
+                repeat(12) {
+                    delay(500)
+                    if (DlnaCasting.playing(device)) return@withContext true
+                }
+                false
+            } catch (e: DlnaCasting.TransportError) {
+                if (e.upnpCode !in listOf("704", "714", "716") && e.action != "Play") throw e
+                false
+            }
+        }
+
     private suspend fun switchTarget(google: Boolean=false) {
         if(activeGoogle && !google) { activeGoogle=false; castContext?.sessionManager?.endCurrentSession(true) }
         if(google) activeDlna?.let { device -> withContext(Dispatchers.IO) { runCatching { DlnaCasting.action(device,"Stop") } }; activeDlna=null }
@@ -249,9 +280,8 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 activeDlna?.takeIf { it.endpoint!=device.endpoint }?.let { old -> withContext(Dispatchers.IO) { runCatching { DlnaCasting.action(old,"Stop") } } }
                 if(!media.live && media.relay==null)beforeMovieCast()
                 val prepared=prepare(media,renderer=device)
-                withContext(Dispatchers.IO) { DlnaCasting.load(device,prepared) }
-                var playing=false
-                repeat(12) { if(!playing) { delay(500); playing=withContext(Dispatchers.IO) { DlnaCasting.playing(device) } } }
+                val playing = startDlna(device,prepared) ||
+                    (canRepackage(prepared) && startDlna(device,compatibleFile(prepared,device)))
                 check(playing) { "The TV could not play this video format. Phone playback is still available." }
                 activeDlna=device; activeGoogle=false; activeLive=media.live;sessionLoadedIdentity=CastSupport.identity(media)
                 if(media.relay==null && !prepared.proxied) CastMediaRelayService.stop(activity)
@@ -295,7 +325,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         }
     }
     private fun unregisterGoogleCallback(session: CastSession?) { googleLoadTimeout?.cancel(); googleLoadTimeout=null; googleCallback?.let { session?.remoteMediaClient?.unregisterCallback(it) }; googleCallback=null }
-    private fun sendGoogle(session: CastSession) {
+    private fun sendGoogle(session: CastSession, retryFile: CastSupport.Media? = null) {
         val pending=googlePending ?: return
         googlePending=null;pendingGoogleRoute=null;googleRouteRetryJob?.cancel();googleRouteRetryJob=null
         val attempt=++googleAttempt
@@ -305,7 +335,9 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         mediaLoadJob=scope.launch { mediaLoadMutex.withLock {
             runCatching {
                 switchTarget(google=true)
-                val media=prepare(if(pending.first.live) pending.first else pending.first.copy(url=pending.first.googleUrl ?: pending.first.url),google=true)
+                if (retryFile == null && !pending.first.live && pending.first.relay == null) beforeMovieCast()
+                val media = if (retryFile != null) compatibleFile(retryFile)
+                    else prepare(if(pending.first.live) pending.first else pending.first.copy(url=pending.first.googleUrl ?: pending.first.url),google=true)
                 val metadata=MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply { putString(MediaMetadata.KEY_TITLE,media.title) }
                 val info=MediaInfo.Builder(media.url).setContentType(media.mimeHint ?: CastSupport.mime(media.url))
                     .setStreamType(if(media.live) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED).setMetadata(metadata).build()
@@ -318,7 +350,14 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                     if(attempt!=googleAttempt || reported) return
                     if(accepted) { reported=true;command("stop");message("Casting was interrupted. Playback is available on this device; tap Cast to reconnect.");return }
                     reported=true; googleLoadTimeout?.cancel()
+                    if (retryFile == null && canRepackage(media) && session.isConnected) {
+                        googlePending = pending
+                        sendGoogle(session, media)
+                        return
+                    }
+                    val resume = !isCasting && !pending.first.live && pending.first.relay == null
                     clearSession()
+                    if (resume) onStateChanged(false)
                     message("This TV could not play this video format. You can keep watching on your phone.")
                 }
                 googleCallback=object: RemoteMediaClient.Callback() {
@@ -342,7 +381,10 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 }
             }.onFailure {
                 if(it is CancellationException) throw it
-                clearSession();message(it.message ?: "Could not cast this video")
+                val resume = !isCasting && !pending.first.live && pending.first.relay == null
+                clearSession()
+                if (resume) onStateChanged(false)
+                message(it.message ?: "Could not cast this video")
             }
         } }
     }

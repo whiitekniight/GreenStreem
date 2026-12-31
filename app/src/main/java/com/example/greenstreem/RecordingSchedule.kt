@@ -140,7 +140,16 @@ object RecordingSchedule {
     /** Runs on IO; remove the row only after its saved file has been deleted. */
     fun delete(c: Context, id: String) {
         val job=jobs(c).firstOrNull { it.id==id } ?: return
-        check(!job.weekly && job.state !in listOf("Scheduled","Recording") && !RecordingService.isRecording(id)) { "Cancel the recording and wait for it to stop first" }
+        check(job.state !in listOf("Scheduled","Recording") && !RecordingService.isRecording(id)) { "Cancel the recording and wait for it to stop first" }
+        if (job.repeating()) {
+            // Do not remove the only source of a repeating alarm before its next
+            // occurrence exists, including after a process restart.
+            fun hasSuccessor() = jobs(c).any { it.series == job.series && it.start > job.start &&
+                it.state in listOf("Scheduled", "Recording") }
+            check(job.series.isNotBlank()) { "No repeat schedule found" }
+            if (!hasSuccessor()) advanceWeekly(c, job)
+            check(hasSuccessor()) { "The next recording is not scheduled yet. Check alarms and try again." }
+        }
         if(job.outputUri.isNotBlank()) {
             if(RecordingLocalFolders.direct(job.outputUri)) {
                 val file=RecordingLocalFolders.file(c,job.outputUri)
@@ -153,6 +162,7 @@ object RecordingSchedule {
             val remaining=jobs(c).filter { it.id!=id }
             check(c.getSharedPreferences("recordings",0).edit().putString("jobs",JSONArray(remaining.map { it.json() }).toString()).commit())
         }
+        RecordingSeries.rememberDeletion(c,job.id,job.title,job.state,job.file)
     }
 
     @Synchronized fun cancel(c: Context, job: Job) {

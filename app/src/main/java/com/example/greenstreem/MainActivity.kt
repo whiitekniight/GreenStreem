@@ -144,6 +144,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var epgOverlay: View
     private lateinit var navRail: View
     private lateinit var rvCategories: RecyclerView
+    private lateinit var categoryPanel: LinearLayout
+    private lateinit var librarySearch: TextView
     private lateinit var rvRecentChannels: RecyclerView
     private lateinit var rvContent: RecyclerView
     private lateinit var hsvTimeRuler: HorizontalScrollView
@@ -645,6 +647,15 @@ class MainActivity : FragmentActivity() {
         btnNextEpisodeAuto = findViewById(R.id.btnNextEpisodeAuto) ?: return
         navRail = findViewById(R.id.navRail) ?: return
         rvCategories = findViewById(R.id.rvCategories) ?: return
+        categoryPanel = findViewById(R.id.categoryPanel)
+        librarySearch = findViewById(R.id.librarySearch)
+        librarySearch.setOnClickListener {
+            when (currentMode) {
+                ContentMode.MOVIES -> launchSearchActivity(SearchType.MOVIES)
+                ContentMode.SERIES -> launchSearchActivity(SearchType.SERIES)
+                ContentMode.LIVE_TV -> Unit
+            }
+        }
         rvCategories.setHasFixedSize(true)
         rvRecentChannels = findViewById(R.id.rvRecentChannels) ?: return
         rvContent = findViewById(R.id.rvEpg) ?: return
@@ -675,7 +686,7 @@ class MainActivity : FragmentActivity() {
         vodInlineActionsBar = findViewById(R.id.vodInlineActionsBar) ?: return
         pbProgramProgress = findViewById(R.id.pbProgramProgress)
         topInfoDefaultHeightPx = topInfo.layoutParams.height
-        categoryDefaultWidthPx = rvCategories.layoutParams.width
+        categoryDefaultWidthPx = categoryPanel.layoutParams.width
         applyAppearanceTheme()
 
         rvCategories.layoutManager = LinearLayoutManager(this)
@@ -1113,12 +1124,12 @@ class MainActivity : FragmentActivity() {
             panel.action("▶", if (upcoming || ended) "Watch live" else "Play") {
                 playChannel(channel, openInGuide = false)
             }
-            val seriesTitle = RecordingNames.showName(DataUtils.decodeBase64(program?.title).trim())
+            val seriesTitle = SeriesAirings.showTitle(DataUtils.decodeBase64(program?.title).trim())
             if (program != null && seriesTitle.isNotBlank() && !(server && remote == null)) {
                 val existing = RecordingSeries.matching(activity,channel,seriesTitle).firstOrNull()
                 panel.action("◉", if(existing==null) "Record series" else "Manage series") {
                     if(existing!=null) openRecordings(series=true)
-                    else showSeriesPreview(channel,program,seriesTitle)
+                    else showSeriesPreview(channel,program,seriesTitle,remote)
                 }
             }
             if (count == 1) {
@@ -1161,30 +1172,37 @@ class MainActivity : FragmentActivity() {
     private fun recordingUrl(channel:Channel) =
         if (isM3uPlaylist()) channel.streamUrl else buildLiveStreamUrl(channel.id,LIVE_STREAM_FORMAT_TS)
 
-    private fun showSeriesPreview(channel:Channel, program:XtreamEpgListing, title:String) {
+    private fun showSeriesPreview(channel:Channel, program:XtreamEpgListing, title:String, remote:org.json.JSONArray?) {
         val guide = listOf(program) + epgCacheByStreamId[channel.id.toInt()].orEmpty()
         val from=program.startTimestamp*1000
-        val slots=SeriesAirings.matches(title,RecordingSeries.airings(guide),System.currentTimeMillis(),from)
+        val airings=RecordingSeries.airings(guide)
+        val history=RecordingSeries.history(this,remote,channel.name,airings)
+        val now=System.currentTimeMillis()
+        val slots=SeriesAirings.matches(title,airings,now,from,history)
+        val repeats=SeriesAirings.candidates(title,airings,now,from).size - slots.size
         val format=java.text.SimpleDateFormat("EEE, MMM d  ·  h:mm a",java.util.Locale.getDefault())
         val times=slots.take(3).joinToString("\n") {
-            val file=RecordingNames.episode(it.title,it.description,it.start).file
-            format.format(java.util.Date(it.start)) + if (RecordingNames.numbered(file)) "  ·  "+file.removeSuffix(".ts") else ""
+            val episode = listOfNotNull(it.episode.number, it.episode.subtitle.ifBlank { null }).joinToString("  ")
+            format.format(java.util.Date(it.start)) + if (episode.isNotEmpty()) "  ·  $episode" else ""
         } + if(slots.size>3) "\n+ "+(slots.size-3)+" more" else ""
         val target=RecordingLocalFolders.destination(this)
         val panel=GuideRecordingDialog(this)
         panel.program(channel,program,"Record series  ·  "+(target ?: "Choose storage"),false)
-        panel.note("All airings of $title on ${channel.name}, including reruns. GreenStreem adds matches when this channel’s guide refreshes. Conflicts are skipped.\n\n${slots.size} matching airings\n$times")
+        val count = if (slots.size == 1) "1 new recording" else "${slots.size} new recordings"
+        val skipped = if (repeats == 0) "" else "  ·  $repeats already covered"
+        panel.note("Follow $title on ${channel.name}. GreenStreem skips episodes it can identify as saved or scheduled and checks again when the guide refreshes.\n\n$count$skipped\n$times")
         when {
             target==null -> panel.action("▤","Choose storage") { openRecordings(chooseStorage=true) }
             !PcRecorder.enabled(this) && !RecordingSchedule.alarmAllowed(this) ->
                 panel.action("⚙","Allow scheduling") { recordingDialog(channel,program,false) }
-            slots.isNotEmpty() -> panel.action("◉","Confirm series") {
+            slots.isNotEmpty() || repeats > 0 -> panel.action("◉","Confirm series") {
                 lifecycleScope.launch {
                     runCatching {
                         RecordingSeries.schedule(this@MainActivity,channel,recordingUrl(channel),guide,title,from)
                     }.onSuccess { result ->
                         refreshRecordingMarkers()
-                        val note = if(result.added==0) result.problem ?: "No free airings to schedule. Check Scheduled."
+                        val note = if(result.added==0) result.problem ?: if (RecordingSeries.matching(this@MainActivity,channel,title).isNotEmpty())
+                            "Series saved. No new episodes to schedule yet." else "No free airings to schedule. Check Scheduled."
                             else "Series saved · ${result.added} scheduled · ${result.skipped} skipped"
                         Toast.makeText(this@MainActivity,note,Toast.LENGTH_LONG).show()
                     }.onFailure { Toast.makeText(this@MainActivity,"Couldn't schedule series. Check storage and recorder.",Toast.LENGTH_LONG).show() }
@@ -2266,10 +2284,13 @@ class MainActivity : FragmentActivity() {
         buttons.wrapButtons = true
         val compact = isTouchscreenPhone()
         buttons.compact = compact
-        val gap = dp(if (compact) 4 else 6)
+        val tv = isTvUiMode()
+        buttons.tvStrip = tv
+        val gap = dp(when { tv -> 3; compact -> 4; else -> 6 })
         for (n in 0 until buttons.childCount) {
             (buttons.getChildAt(n) as? TextView)?.apply {
-                maxLines = 2
+                maxLines = if (tv) 1 else 2
+                if (tv) textSize = 13f
                 if (compact) textSize = 11f
                 setPadding(dp(4), 0, dp(4), 0)
                 val params = layoutParams as android.widget.LinearLayout.LayoutParams
@@ -2278,16 +2299,32 @@ class MainActivity : FragmentActivity() {
                 layoutParams = params
             }
         }
-        if (compact) {
-            movieControlsBar.setPadding(dp(8), dp(4), dp(8), dp(4))
-            tvMovieControlsTitle.textSize = 15f
-            tvMovieControlsPosition.textSize = 11f
-            (tvMovieControlsTitle.parent as View).layoutParams = (tvMovieControlsTitle.parent as View).layoutParams.apply { height = dp(24) }
-            findViewById<View>(R.id.movieProgressRow).layoutParams = findViewById<View>(R.id.movieProgressRow).layoutParams.apply { height = dp(18) }
+        if (compact || tv) {
+            val side = dp(if (tv) 12 else 8)
+            movieControlsBar.setPadding(side, dp(if (tv) 6 else 4), side, dp(4))
+            tvMovieControlsTitle.textSize = if (tv) 16f else 15f
+            tvMovieControlsPosition.textSize = if (tv) 13f else 11f
+            (tvMovieControlsTitle.parent as View).apply {
+                layoutParams = layoutParams.apply { height = if (tv) maxOf(dp(24), tvMovieControlsTitle.lineHeight + dp(3)) else dp(24) }
+            }
             findViewById<View>(R.id.tvMovieControlsDropHint).visibility = View.GONE
             listOf(tvMovieProgressStart, tvMovieProgressEnd).forEach { label ->
-                label.textSize = 10f
-                label.layoutParams = label.layoutParams.apply { width = dp(54) }
+                label.textSize = if (tv) 12f else 10f
+                label.layoutParams = label.layoutParams.apply {
+                    width = if (tv) maxOf(dp(60), label.paint.measureText("-00:00:00").toInt() + dp(4)) else dp(54)
+                }
+            }
+            findViewById<View>(R.id.movieProgressRow).apply {
+                layoutParams = layoutParams.apply { height = if (tv) maxOf(dp(18), tvMovieProgressEnd.lineHeight + dp(2)) else dp(18) }
+            }
+        }
+        if (tv) {
+            movieControlsBar.background = SearchStyle(this).panel(.08f, 10).apply { alpha = 222 }
+            movieControlsBar.layoutParams = (movieControlsBar.layoutParams as ConstraintLayout.LayoutParams).apply {
+                val inset = minOf(dp(96), resources.displayMetrics.widthPixels / 10)
+                marginStart = inset
+                marginEnd = inset
+                bottomMargin = dp(24)
             }
         }
         if (compact) (movieControlsBar.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams).apply {
@@ -2778,10 +2815,12 @@ class MainActivity : FragmentActivity() {
     }
 
 
-    private fun launchSearchActivity() {
+    private fun launchSearchActivity(scope: SearchType? = null) {
         player?.pause()
         val seed = SearchSeed(cachedLiveStreams, hasFullLiveCatalog, cachedVodStreams, cachedSeries, cachedM3uChannels)
-        launchInternalActivity(seed.attach(Intent(this, SearchActivity::class.java)))
+        val intent = seed.attach(Intent(this, SearchActivity::class.java))
+        if (scope != null) intent.putExtra(SearchActivity.EXTRA_LIBRARY, scope.name)
+        launchInternalActivity(intent)
         hoverHandler.postDelayed({
             if (suppressExitOnUserLeaveHint) player?.pause()
         }, 250L)
@@ -3241,7 +3280,13 @@ class MainActivity : FragmentActivity() {
                 guidePercent = if (compactLibraryMode) 0.78f else 0.46f
             }
         }
-        rvCategories.layoutParams = rvCategories.layoutParams.apply {
+        librarySearch.visibility = if (libraryMode && currentState == UiState.CATEGORIES) View.VISIBLE else View.GONE
+        if (libraryMode) {
+            librarySearch.text = if (currentMode == ContentMode.MOVIES) "Search Movies" else "Search Series"
+            librarySearch.textSize = if (compactLibraryMode) 13f else 16f
+            librarySearch.background = SearchStyle(this).control(selected = true)
+        }
+        categoryPanel.layoutParams = categoryPanel.layoutParams.apply {
             width = if (libraryMode) categoryWidth else categoryDefaultWidthPx.takeIf { it > 0 } ?: dp(180)
         }
         mainContentArea.layoutParams = (mainContentArea.layoutParams as ConstraintLayout.LayoutParams).apply {
@@ -3281,7 +3326,7 @@ class MainActivity : FragmentActivity() {
         rvCategories.setPadding(
             rvCategories.paddingLeft,
             when {
-                libraryMode -> dp(88)
+                libraryMode -> dp(12)
                 liveGroupRailVisible -> dp(18)
                 else -> dp(8)
             },
@@ -6433,7 +6478,7 @@ class MainActivity : FragmentActivity() {
                 movePlayerToContainer(videoPreviewBox)
                 epgOverlay.visibility = View.VISIBLE
                 navRail.visibility = View.GONE
-                rvCategories.visibility = View.GONE
+                categoryPanel.visibility = View.GONE
                 rvContent.visibility = View.VISIBLE
                 hsvTimeRuler.clearFocus()
                 timeRulerContainer.clearFocus()
@@ -6473,7 +6518,7 @@ class MainActivity : FragmentActivity() {
                 movePlayerToContainer(videoPreviewBox)
                 epgOverlay.visibility = View.VISIBLE
                 navRail.visibility = View.GONE
-                rvCategories.visibility = View.VISIBLE
+                categoryPanel.visibility = View.VISIBLE
                 rvContent.visibility = View.VISIBLE
                 updateRecentChannelsVisibility()
                 rvCategories.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -6499,7 +6544,7 @@ class MainActivity : FragmentActivity() {
                 movePlayerToContainer(videoPreviewBox)
                 epgOverlay.visibility = View.VISIBLE
                 navRail.visibility = View.VISIBLE
-                rvCategories.visibility = View.VISIBLE
+                categoryPanel.visibility = View.VISIBLE
                 rvContent.visibility = View.VISIBLE
                 updateRecentChannelsVisibility()
                 val focusTarget = if (isTvUiMode()) R.id.navTv else R.id.navSettings
@@ -6516,7 +6561,9 @@ class MainActivity : FragmentActivity() {
         updateUiState(UiState.CATEGORIES)
     }
 
-    private fun restoreCategoryFocus(position: Int, attempt: Int = 0) {
+    private fun restoreCategoryFocus(position: Int, attempt: Int = 0, fromSearch: Boolean = false) {
+        // A slow category refresh must not steal focus from Search.
+        if (librarySearch.hasFocus() && !fromSearch) return
         val count = categoryAdapter.itemCount
         if (count <= 0 || currentState != UiState.CATEGORIES) return
         val target = position.coerceIn(0, count - 1)
@@ -6524,7 +6571,7 @@ class MainActivity : FragmentActivity() {
         if (row?.requestFocus() == true) return
         (rvCategories.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(target, 0)
         if (attempt < 4) {
-            rvCategories.postDelayed({ restoreCategoryFocus(target, attempt + 1) }, 45L)
+            rvCategories.postDelayed({ restoreCategoryFocus(target, attempt + 1, fromSearch) }, 45L)
         } else {
             rvCategories.requestFocus()
         }
@@ -6553,6 +6600,23 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN &&
+            currentState == UiState.CATEGORIES && ::librarySearch.isInitialized && librarySearch.isShown &&
+            rvCategories.findViewHolderForAdapterPosition(0)?.itemView?.hasFocus() == true
+        ) return librarySearch.requestFocus()
+        if (currentState == UiState.CATEGORIES && ::librarySearch.isInitialized && librarySearch.hasFocus()) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) restoreCategoryFocus(0, fromSearch = true)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> return true
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) librarySearch.performClick()
+                    return true
+                }
+            }
+        }
         if (isTvUiMode() && event.keyCode == KeyEvent.KEYCODE_BACK) {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
@@ -7411,10 +7475,7 @@ class MainActivity : FragmentActivity() {
             (rvCategories.layoutManager as? LinearLayoutManager)
                 ?.scrollToPositionWithOffset(target, 0)
             if (!requestFocus) return@post
-            rvCategories.post {
-                rvCategories.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
-                    ?: rvCategories.requestFocus()
-            }
+            rvCategories.post { restoreCategoryFocus(target) }
         }
     }
 
@@ -8800,7 +8861,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun showDisplayModeDialog() {
+    private fun showDisplayModeDialog(): Dialog {
+        val tv = isTvUiMode()
+        val bounds = window.decorView
+        val style = SearchStyle(this)
+        val rowHeight = maxOf(dp(36), (resources.displayMetrics.density * resources.configuration.fontScale * 26f).toInt())
         val currentIndex = displayModeChoices.indexOfFirst { it.id == currentDisplayModeId }
             .takeIf { it >= 0 } ?: 0
         val adapter = object : BaseAdapter() {
@@ -8814,50 +8879,116 @@ class MainActivity : FragmentActivity() {
                 view.background = displayModeRowBackground(selected)
                 val title = view.findViewById<TextView>(R.id.tvDisplayModeTitle)
                 val description = view.findViewById<TextView>(R.id.tvDisplayModeDescription)
-                title.text = if (selected) "SELECTED  ${choice.title}" else choice.title
+                title.text = when {
+                    !selected -> choice.title
+                    tv -> "${choice.title}   ✓"
+                    else -> "SELECTED  ${choice.title}"
+                }
                 title.setTextColor(Color.WHITE)
                 description.text = choice.description
                 description.setTextColor(Color.rgb(176, 186, 198))
+                if (tv) {
+                    view.setPadding(dp(12), 0, dp(12), 0)
+                    description.visibility = View.GONE
+                    title.gravity = Gravity.CENTER_VERTICAL
+                    title.minHeight = rowHeight
+                    title.textSize = 15f
+                    title.contentDescription = "${choice.title}. ${if (selected) "Selected. " else ""}${choice.description}"
+                    view.background = style.panel(if (selected) .40f else .04f, 6)
+                }
                 return view
             }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Display mode")
-            .setSingleChoiceItems(adapter, currentIndex) { dialog, which ->
-                val choice = displayModeChoices[which]
-                applyDisplayMode(choice.id)
+        // Fire TV's AlertDialog can measure the option list wider than its window.
+        // Own the row bounds and leave a safe margin around the entire panel.
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (tv) setPadding(dp(8), dp(4), dp(8), dp(4))
+            else setPadding(dp(12), dp(8), dp(12), dp(10))
+            background = style.panel(.10f, 14).apply { if (tv) alpha = 234 }
+        }
+        panel.addView(TextView(this).apply {
+            text = "Display mode"
+            gravity = Gravity.CENTER
+            textSize = if (tv) 17f else 20f
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(-1, if (tv) rowHeight else dp(40)))
+        val list = ListView(this).apply {
+            id = android.R.id.list
+            this.adapter = adapter
+            setDrawSelectorOnTop(true)
+            selector = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(0x224E9AFF)
+                setStroke(dp(2), Color.WHITE)
+            }
+            if (tv) divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            dividerHeight = dp(if (tv) 2 else 4)
+            isVerticalScrollBarEnabled = true
+            setOnItemClickListener { _, _, position, _ ->
+                applyDisplayMode(displayModeChoices[position].id)
                 dialog.dismiss()
-                Toast.makeText(this, "Display mode: ${choice.title}", Toast.LENGTH_SHORT).show()
-                showMovieControls(focusControls = false)
             }
-            .setNegativeButton("Cancel", null)
-            .create()
-            .also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.window?.let { window ->
-                        val width = (resources.displayMetrics.widthPixels * 0.36f).toInt()
-                        window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        window.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
-                        window.attributes = window.attributes.apply {
-                            x = (24 * resources.displayMetrics.density).toInt()
-                            dimAmount = 0.18f
-                        }
-                    }
-                    val list = dialog.listView
-                    list.setSelection(currentIndex)
-                    list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            displayModeChoices.getOrNull(position)?.let { choice ->
-                                applyDisplayMode(choice.id)
-                                adapter.notifyDataSetChanged()
-                            }
-                        }
-
-                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                    }
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    // Preview while navigating. Save only when the viewer confirms.
+                    displayModeChoices.getOrNull(position)?.let { applyDisplayModeToViews(it) }
                 }
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             }
-            .show()
+        }
+        panel.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (tv) panel.addView(TextView(this).apply {
+            text = "OK to save   ·   Back to cancel"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(208, 218, 232))
+        }, LinearLayout.LayoutParams(-1, rowHeight))
+        else panel.addView(TextView(this).apply {
+            text = "Cancel"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            background = style.control()
+            setOnClickListener { dialog.cancel() }
+        }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(6) })
+        dialog.setContentView(panel)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            if (tv) {
+                setGravity(Gravity.LEFT or Gravity.CENTER_VERTICAL)
+                attributes = attributes.apply { x = (bounds.width * .035f).toInt() }
+                clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            } else {
+                setGravity(Gravity.CENTER)
+                setDimAmount(.32f)
+            }
+        }
+        dialog.setOnDismissListener {
+            applyDisplayModeToViews()
+            if (!isFinishing && !isDestroyed) {
+                val controlsShown = showMovieControls(focusControls = false)
+                if (tv && controlsShown) findViewById<View>(R.id.btnMovieAspect).requestFocus()
+            }
+        }
+        if (tv) hideMovieControls()
+        dialog.show()
+        if (tv) {
+            val rows = displayModeChoices.size
+            val idealHeight = rowHeight * (rows + 2) + dp(2) * (rows - 1) + dp(8)
+            val width = dp(224) * resources.configuration.fontScale.coerceIn(1f, 1.4f)
+            dialog.window?.setLayout(minOf(width.toInt(), (bounds.width * .34f).toInt()),
+                minOf(idealHeight, (bounds.height * .88f).toInt()))
+        } else {
+            dialog.window?.setLayout(minOf(dp(520), (bounds.width * .92f).toInt()),
+                minOf(dp(680), (bounds.height * .88f).toInt()))
+        }
+        list.requestFocus()
+        if (tv) list.setSelection(currentIndex) else list.setSelectionFromTop(currentIndex, dp(96))
+        return dialog
     }
 
     private fun buildRecentChannels(): List<Channel> {
@@ -8931,7 +9062,7 @@ class MainActivity : FragmentActivity() {
         topInfo.visibility = View.VISIBLE
         navRail.visibility = View.GONE
         rvRecentChannels.visibility = View.GONE
-        rvCategories.visibility = View.GONE
+        categoryPanel.visibility = View.GONE
         mainContentArea.visibility = View.GONE
         pbProgramProgress?.visibility = View.GONE
 

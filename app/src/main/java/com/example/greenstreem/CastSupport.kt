@@ -48,6 +48,8 @@ internal object CastSupport {
         "ts" -> "video/mp2t"
         "webm" -> "video/webm"
         "mkv" -> "video/x-matroska"
+        "avi" -> "video/x-msvideo"
+        "mpeg", "mpg" -> "video/mpeg"
         else -> "video/mp4"
     }
     fun xml(value: String)=value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
@@ -60,7 +62,12 @@ internal object CastSupport {
         "recording:$source:${relay.name}:${relay.size}"
     } ?: media.url
     data class Relay(val name: String,val size: Long,val item: SharedRecordingLibrary.Item?=null,
-                     val remoteUrl: String="",val headers: Map<String,String> = emptyMap()) {
+                     val remoteUrl: String="",val headers: Map<String,String> = emptyMap(),
+                     val contentType: String = mime(name)) {
+        fun inspect(c: Context, dlna: Boolean): Relay {
+            val format = open(c, 0).use { CastFileFormat.inspect(it, contentType) }
+            return copy(contentType = CastFileFormat.mime(format, dlna))
+        }
         fun open(c: Context,offset: Long): InputStream {
             if(item!=null) return SharedRecordingLibrary.open(c,item,offset)
             val connection=(java.net.URL(remoteUrl).openConnection() as java.net.HttpURLConnection).apply {

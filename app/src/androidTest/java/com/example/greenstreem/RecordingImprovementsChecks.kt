@@ -102,7 +102,7 @@ internal class RecordingImprovementsChecks(private val i: Instrumentation) {
             ui { RecordingSchedule.cancel(c,recurring) }
             check(RecordingSchedule.jobs(c).filter { it.series==recurring.series }.none { it.weekly || it.state=="Scheduled" })
             ui {
-                val adapter=EpgRowAdapter(8,ScrollSync(),{_,_->},{_,_->},{_,_->},{})
+                val adapter=EpgRowAdapter(8,ScrollSync(),false,220,64,{null},{_,_->},{_,_->},{_,_->},{})
                 adapter.setTimelineStartTimestamp(start/1000);adapter.setData(listOf(channel),mapOf(1 to listOf(listing)))
                 val holder=adapter.onCreateViewHolder(FrameLayout(activity),0)
                 adapter.setRecordingMarkers(listOf(RecordingMarker(channel.name,start,start+3600000,false)))

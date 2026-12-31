@@ -48,6 +48,7 @@ internal class CastVodChecks(private val i: Instrumentation) {
         provider.start(5000,true)
         val player=ui { ExoPlayer.Builder(c).build() }
         val loads=CopyOnWriteArrayList<String>()
+        val requireStream = java.util.concurrent.atomic.AtomicBoolean(false)
         val trace=CopyOnWriteArrayList<String>()
         var main:MainActivity?=null
         val renderer=object:NanoHTTPD(0) {
@@ -64,7 +65,13 @@ internal class CastVodChecks(private val i: Instrumentation) {
                     try {
                         connection.requestMethod="HEAD";connection.setRequestProperty("Connection","close");connection.readTimeout=5000
                         trace.add("source=${connection.responseCode}/${connection.contentLengthLong}")
-                        if(connection.responseCode!=200 || connection.contentLengthLong!=bytes.size.toLong())
+                        val acceptable = if (requireStream.get()) {
+                            url.endsWith("/stream.ts") && connection.contentType == "video/mpeg"
+                        } else {
+                            connection.contentLengthLong == bytes.size.toLong() &&
+                                connection.contentType == "video/mp4" && connection.getHeaderField("Accept-Ranges") == "bytes"
+                        }
+                        if(connection.responseCode!=200 || !acceptable)
                             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR,"text/xml","<Envelope><Body><errorCode>716</errorCode></Body></Envelope>")
                     } finally { connection.disconnect() }
                     main?.let { sender ->
@@ -96,6 +103,7 @@ internal class CastVodChecks(private val i: Instrumentation) {
             main=i.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("play_url","http://127.0.0.1:${provider.listeningPort}/local.mp4").putExtra("media_title","Local fixture").putExtra("resume_key","movie_fixture")) as MainActivity
             val activity=main
+            verifyDisplayDuringPlayback(activity)
             controller=ui { MainActivity::class.java.getDeclaredMethod("getTvCasting").apply { isAccessible=true }.invoke(activity) as TvCastingController }
             val cast=controller
             ui {
@@ -104,7 +112,9 @@ internal class CastVodChecks(private val i: Instrumentation) {
                     .apply { isAccessible=true }.invoke(cast,device,media,{})
             }
             waitFor("Relayed movie did not reach PLAYING") { ui { cast.isCasting && player.isPlaying && player.currentPosition>=30000 } }
-            check(seen.contains("HEAD") && seen.contains("GET")) { "Provider headers/HEAD fallback were not exercised" }
+            check("HEAD" !in seen && seen.count { it == "GET" } >= 2) {
+                "Receiver HEAD must use metadata from the authorized probe without reopening the provider"
+            }
             val first=loads.last();check(first!=media.url && first.contains("/movie.mp4"))
             ui { player.seekTo(60000) }
             waitFor("Relayed movie could not seek") { ui { player.isPlaying && player.currentPosition>=60000 } }
@@ -113,6 +123,23 @@ internal class CastVodChecks(private val i: Instrumentation) {
             waitFor("Changing movies did not replace capability URL") { loads.size>=2 && loads.last()!=first && ui { player.isPlaying } }
             val stale=URL(first).openConnection() as HttpURLConnection
             try { check(stale.responseCode==404) { "Old movie URL was not revoked" } } finally { stale.disconnect() }
+            requireStream.set(true)
+            ui { check(cast.replaceMedia(media.copy(position=0))) }
+            waitFor("No automatic retry after TV rejected the original container") {
+                loads.last().endsWith("/stream.ts") && ui { cast.isCasting && player.isPlaying && player.currentPosition > 500 }
+            }
+            // The GreenStreem recorder serves authenticated, extensionless URLs.
+            // Exercise a second protected handoff with a misleading recording name.
+            val movieStream = loads.last()
+            val remote = CastSupport.Relay("recording.ts", bytes.size.toLong(),
+                remoteUrl=media.url.replace("locked.mp4","locked/recording/content"), headers=headers)
+            ui { check(cast.replaceMedia(CastSupport.Media("", "Server recording", relay=remote))) }
+            waitFor("No retry after rejected server recording") {
+                loads.last() != movieStream && loads.last().endsWith("/stream.ts") &&
+                    ui { cast.isCasting && player.isPlaying && player.currentPosition > 500 }
+            }
+            check(trace.any { it.endsWith("/video.mp4") }) { "Incorrect container advertised for the recording" }
+            requireStream.set(false)
             ui { TvCastingController::class.java.getDeclaredMethod("command",String::class.java,Long::class.javaPrimitiveType).apply { isAccessible=true }.invoke(cast,"stop",0L) }
             waitFor("Stop did not clear casting") { ui { !cast.isCasting } }
             ui {
@@ -126,10 +153,67 @@ internal class CastVodChecks(private val i: Instrumentation) {
                     job?.isCompleted==true && !cast.isCasting && local.isPlaying
                 }
             }
-            android.util.Log.i("CastVodChecks","PASS direct 500/716 reproduced; protected redirect movie relayed, decoded, sought and replaced; stale URL revoked and stop cleared session")
+            android.util.Log.i("CastVodChecks","PASS movie display options, protected movie, compatibility retry, seek, switch, revocation, stop")
         } finally {
             ui { controller?.close();main?.finish();player.release() }
             CastMediaRelayService.stop(c);renderer.stop();provider.stop()
+        }
+    }
+
+    private fun verifyDisplayDuringPlayback(activity: MainActivity) {
+        val prefs = activity.getSharedPreferences("iptv_prefs", 0)
+        val view = activity.findViewById<androidx.media3.ui.PlayerView>(R.id.playerView)
+        val aspect = activity.findViewById<android.view.View>(R.id.btnMovieAspect)
+        waitFor("No local movie playback") { ui { activity.hasWindowFocus() && view.player?.isPlaying == true } }
+        val previous = ui { view.resizeMode }
+        val bar = activity.findViewById<android.view.View>(R.id.movieControlsBar)
+        val buttons = activity.findViewById<PlaybackControlsLayout>(R.id.movieControlsButtons)
+        for (confirm in listOf(false, true)) {
+            ui {
+                MainActivity::class.java.getDeclaredMethod("showPlaybackExtras").apply { isAccessible=true }.invoke(activity)
+            }
+            i.waitForIdleSync()
+            if (!confirm) {
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+                waitFor("Pause did not work") { ui { view.player?.playWhenReady == false && bar.isShown } }
+                Thread.sleep(300)
+                val shot = i.uiAutomation.takeScreenshot()
+                if (shot != null) {
+                    java.io.File(activity.cacheDir,"paused.png").outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+                    shot.recycle()
+                }
+                if (ui { buttons.tvStrip }) {
+                    check(ui { bar.height <= activity.window.decorView.height / 5 }) { "Large pause panel" }
+                    val actions = ui { (0 until buttons.childCount).map { buttons.getChildAt(it) }.filter { it.isShown } }
+                    check(ui { actions.size == 8 && actions.all { it.top == actions.first().top } }) { "Expected eight buttons on one row" }
+                }
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+                waitFor("Could not resume") { ui { view.player?.isPlaying == true } }
+                check(ui { !bar.isShown }) { "Resume should return to the picture" }
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MENU)
+                waitFor("Menu did not return to Pause") { ui { activity.findViewById<android.view.View>(R.id.btnMoviePlayPause).hasFocus() } }
+            }
+            if (ui { buttons.tvStrip }) repeat(4) { i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
+            else ui { aspect.requestFocus() }
+            check(ui { aspect.isShown && aspect.hasFocus() }) { "Cannot reach Display from Pause" }
+            i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            waitFor("Display did not open") { ui { !activity.hasWindowFocus() } }
+            check(ui { !buttons.tvStrip || !bar.isShown }) { "Controls must be hidden during preview" }
+            i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            waitFor("Zoom did not preview") { ui { view.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM } }
+            check(prefs.getString("player_display_mode_id", "full") == "full")
+            if (!confirm) {
+                Thread.sleep(350)
+                val shot = i.uiAutomation.takeScreenshot()
+                if (shot != null) {
+                    java.io.File(activity.cacheDir,"movie-display.png").outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+                    shot.recycle()
+                }
+            }
+            i.sendKeyDownUpSync(if (confirm) android.view.KeyEvent.KEYCODE_DPAD_CENTER else android.view.KeyEvent.KEYCODE_BACK)
+            waitFor("Could not close Display") { ui { activity.hasWindowFocus() } }
+            if (confirm) check(prefs.getString("player_display_mode_id", "") == "zoom")
+            else check(ui { view.resizeMode == previous })
         }
     }
 }

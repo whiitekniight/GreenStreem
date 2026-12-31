@@ -124,7 +124,7 @@ class RecordingsActivity : AppCompatActivity() {
         else remoteJobs=emptyList()
         refreshRows()
     }
-    private fun canDelete(job: RecordingSchedule.Job) = !job.weekly && job.state !in listOf("Scheduled","Recording") && !RecordingService.isRecording(job.id)
+    private fun canDelete(job: RecordingSchedule.Job) = job.state !in listOf("Scheduled","Recording") && !RecordingService.isRecording(job.id)
     private fun toggleSelection(job: RecordingSchedule.Job) {
         if(!canDelete(job)) { Toast.makeText(this,"Cancel this recording and wait for it to stop before deleting",Toast.LENGTH_LONG).show(); return }
         if(!selectedRecordingIds.add(job.id)) selectedRecordingIds.remove(job.id)
@@ -452,7 +452,7 @@ class RecordingsActivity : AppCompatActivity() {
         card.addView(TextView(this).apply {
             text = (if (destination == null) "Choose where to save, then open the TV guide." else "Open the TV guide.") +
                 " Hold OK on a show or press and hold on a touchscreen.\n" +
-                "Choose Record for one show or Record series for all airings on that channel." +
+                "Choose Record for one show or Record series to skip duplicate episodes on that channel." +
                 (if (PcRecorder.enabled(this@RecordingsActivity)) "\nKeep your recording server on." else "\nKeep this device awake and connected while recording.")
             setTextColor(0xffe0e6f3.toInt())
             textSize = 15f
@@ -485,12 +485,13 @@ class RecordingsActivity : AppCompatActivity() {
         val rules=RecordingSeries.rules(this)
         val builder=AlertDialog.Builder(this).setTitle("Series").setNegativeButton("Close",null)
         if(rules.isEmpty()) {
-            builder.setMessage("Hold OK on a show in the TV guide and choose Record series. GreenStreem follows that title on the same channel as the guide refreshes, including reruns.")
+            builder.setMessage("Hold OK on a show in the TV guide and choose Record series. GreenStreem checks the guide for episodes on the same channel and skips known repeats.")
                 .setPositiveButton("Open TV guide") { _,_ -> openGuide() }
-        } else builder.setItems(rules.map { it.getString("title")+"  ·  "+it.getString("channel") }.toTypedArray()) { _,index ->
+        } else builder.setNeutralButton("Review repeats") { _,_ -> reviewRepeats() }
+            .setItems(rules.map { it.getString("title")+"  ·  "+it.getString("channel") }.toTypedArray()) { _,index ->
             val rule=rules[index]
-            AlertDialog.Builder(this).setTitle(rule.getString("title"))
-                .setMessage("All airings on "+rule.getString("channel")+". Stopping the series cancels its upcoming recordings. Saved shows and recordings in progress are kept.")
+            AlertDialog.Builder(this).setTitle(SeriesAirings.showTitle(rule.getString("title")))
+                .setMessage("Following episodes on "+rule.getString("channel")+". Known repeats are skipped. Stopping the series cancels its upcoming recordings. Saved shows and recordings in progress are kept.")
                 .setNegativeButton("Keep series",null).setPositiveButton("Stop series") { _,_ ->
                     lifecycleScope.launch {
                         runCatching { RecordingSeries.stop(this@RecordingsActivity,rule) }
@@ -499,6 +500,38 @@ class RecordingsActivity : AppCompatActivity() {
                 }.show()
         }
         builder.show()
+    }
+
+    private fun reviewRepeats(confirmed: List<RecordingSeries.Repeat>? = null) {
+        lifecycleScope.launch {
+            val matches = try {
+                RecordingSeries.reviewRepeats(this@RecordingsActivity, confirmed)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Toast.makeText(this@RecordingsActivity, e.message ?: "Check the recorder and try again.", Toast.LENGTH_LONG).show()
+                showJobs()
+                return@launch
+            }
+            if (confirmed != null || matches.isEmpty()) {
+                val message = if (confirmed == null) "No matching repeats on this recorder."
+                    else if (matches.size == 1) "Skipped one repeat" else "Skipped ${matches.size} repeats"
+                Toast.makeText(this@RecordingsActivity, message, Toast.LENGTH_LONG).show()
+                if (confirmed != null) showJobs()
+                return@launch
+            }
+            val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            val details = matches.groupBy { it.keep }.values.joinToString("\n\n") { group ->
+                val first = group.first()
+                "${first.title}  ·  ${first.channel}\nKeep  ${date.format(Date(first.keepStart))}\n" +
+                    group.joinToString("\n") { "Skip    ${date.format(Date(it.start))}" }
+            }
+            AlertDialog.Builder(this@RecordingsActivity)
+                .setTitle(if (matches.size == 1) "Skip one repeat?" else "Skip ${matches.size} repeats?")
+                .setMessage("Keep the first airing of each episode. Saved files and series rules will stay in place.\n\n$details")
+                .setNegativeButton("Keep all", null)
+                .setPositiveButton("Skip repeats") { _,_ -> reviewRepeats(matches) }
+                .show().getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+        }
     }
 
     private fun recordingHelp() {
@@ -561,28 +594,59 @@ class RecordingsActivity : AppCompatActivity() {
             .setNegativeButton("Cancel",null).show()
     }
 
+    private fun recordingLabel(title: String, start: Long): String =
+        "$title\n" + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            .format(java.util.Date(start))
+
     private fun remoteActions(job: org.json.JSONObject) {
-        val active=job.getString("state") in listOf("Scheduled","Recording")
-        val actions=mutableListOf<String>()
-        if(job.optString("state")=="Scheduled") actions.add("Edit schedule")
-        if(job.optLong("bytes")>0 && !active) actions.add("Play recording")
-        if(active || job.optInt("weekly")==1) actions.add("Stop / cancel recording")
-        if(!active && job.optInt("weekly")!=1) actions.add("Delete recording")
+        val active = job.getString("state") in listOf("Scheduled", "Recording")
+        val repeating = job.optInt("weekly") == 1 || job.optString("repeat_mode","once") != "once"
+        val actions = mutableListOf<String>()
+        if (job.optString("state") == "Scheduled") actions.add("Edit schedule")
+        if (job.optLong("bytes") > 0 && !active) actions.add("Play recording")
+        if (!active) actions.add("Delete recording")
+        if (active) actions.add("Stop / cancel recording")
+        else if (repeating) actions.add("Cancel repeat schedule")
         actions.add("Recording details")
         AlertDialog.Builder(this).setTitle(job.getString("title"))
-            .setItems(actions.toTypedArray()) { _,index ->
-                if(actions[index]=="Recording details") AlertDialog.Builder(this).setTitle(job.getString("title"))
-                    .setMessage("${job.optString("state")} · ${job.optLong("bytes")} bytes\n${job.optString("detail").ifBlank { "No recording errors reported" }}")
-                    .setPositiveButton("OK",null).show()
-                else if(actions[index]=="Play recording") playRemote(job)
-                else if(actions[index]=="Edit schedule") editRemoteSchedule(job)
-                else AlertDialog.Builder(this).setTitle(actions[index]+"?")
-                    .setMessage(if(actions[index].startsWith("Stop")) "Stops this recording and future weekly repeats. Saved video is kept." else "Permanently deletes this file from GreenStreem Server storage.")
-                    .setNegativeButton("Keep",null).setPositiveButton("Confirm") { _,_ -> lifecycleScope.launch {
-                        runCatching { if(actions[index].startsWith("Stop")) PcRecorder.cancel(this@RecordingsActivity,job.getString("id")) else PcRecorder.delete(this@RecordingsActivity,job.getString("id")) }
-                            .onSuccess { refreshRemote() }.onFailure { Toast.makeText(this@RecordingsActivity,it.message,Toast.LENGTH_LONG).show() }
-                    } }.show()
+            .setItems(actions.toTypedArray()) { _, index ->
+                when (actions[index]) {
+                    "Recording details" -> AlertDialog.Builder(this).setTitle(job.getString("title"))
+                        .setMessage("${job.optString("state")} · ${job.optLong("bytes")} bytes\n${job.optString("detail").ifBlank { "No recording errors reported" }}")
+                        .setPositiveButton("OK", null).show()
+                    "Play recording" -> playRemote(job)
+                    "Edit schedule" -> editRemoteSchedule(job)
+                    "Delete recording" -> confirmRemoteAction(job, delete = true)
+                    "Cancel repeat schedule" -> confirmCancelSchedule(Row(remote = job))
+                    "Stop / cancel recording" -> confirmRemoteAction(job, delete = false)
+                }
             }.show()
+    }
+
+    private fun confirmRemoteAction(job: org.json.JSONObject, delete: Boolean) {
+        val label = recordingLabel(job.getString("title"), job.getLong("start"))
+        val id = job.getString("id")
+        val server = PcRecorder.address(this)
+        AlertDialog.Builder(this)
+            .setTitle(if (delete) "Delete recording?" else "Stop / cancel recording?")
+            .setMessage(if (delete) "Permanently delete $label from GreenStreem Server?\n\nFuture recordings will stay scheduled. This cannot be undone."
+                else "Stop $label and cancel future repeats for this schedule? Saved video will be kept.")
+            .setNegativeButton("Keep", null)
+            .setPositiveButton(if (delete) "Delete" else "Confirm") { _, _ ->
+                lifecycleScope.launch {
+                    runCatching {
+                        check(server == PcRecorder.address(this@RecordingsActivity)) { "Recorder changed. Reopen Recordings." }
+                        if (delete) {
+                            PcRecorder.delete(this@RecordingsActivity, id, job.optInt("weekly") == 1 ||
+                                job.optString("repeat_mode", "once") != "once")
+                            RecordingSeries.rememberDeletion(this@RecordingsActivity, id, job.getString("title"), job.getString("state"))
+                            remoteJobs = remoteJobs.filterNot { it.optString("id") == id }
+                            Toast.makeText(this@RecordingsActivity, "Recording deleted", Toast.LENGTH_SHORT).show()
+                        } else PcRecorder.cancel(this@RecordingsActivity, id)
+                    }.onSuccess { refreshRemote() }
+                        .onFailure { Toast.makeText(this@RecordingsActivity, it.message, Toast.LENGTH_LONG).show() }
+                }
+            }.show().getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
     }
     private fun playRemote(job: org.json.JSONObject) {
         val view=PlayerView(this)
@@ -635,14 +699,15 @@ class RecordingsActivity : AppCompatActivity() {
         val actions=mutableListOf<String>()
         if(job.state=="Scheduled") actions.add("Edit schedule")
         if(job.bytes>0) actions.add("Play recording")
-        if(job.repeating() || job.state in listOf("Scheduled","Recording") || RecordingService.isRecording(job.id)) actions.add("Cancel recording")
-        else actions.add("Delete recording")
+        if(canDelete(job)) actions.add("Delete recording")
+        if(!canDelete(job)) actions.add("Cancel recording")
+        else if(job.repeating()) actions.add("Cancel repeat schedule")
         actions.add("Details")
         AlertDialog.Builder(this).setTitle(job.title).setItems(actions.toTypedArray()) { _,index ->
             when(actions[index]) {
                 "Play recording" -> play(job)
                 "Edit schedule" -> editLocalSchedule(job)
-                "Cancel recording" -> confirmCancelSchedule(Row(local=job))
+                "Cancel recording", "Cancel repeat schedule" -> confirmCancelSchedule(Row(local=job))
                 "Delete recording" -> confirmDelete(listOf(job))
                 else -> {
                     val location = if (job.treeUri.isBlank()) RecordingLocalPaths.nasLabel(job.server,job.share,job.folder)
@@ -670,7 +735,7 @@ class RecordingsActivity : AppCompatActivity() {
                     if(row.local!=null) RecordingSchedule.cancel(this@RecordingsActivity,row.local)
                     else PcRecorder.cancel(this@RecordingsActivity,row.remote!!.getString("id"))
                 }.onSuccess { if(row.local!=null) showJobs() else refreshRemote() }.onFailure { Toast.makeText(this@RecordingsActivity,it.message,Toast.LENGTH_LONG).show() } }
-            }.show()
+            }.show().getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
     }
     private fun scheduleEditor(title: String,mode: String,beforeValue: Int,afterValue: Int,onSave:(String,Int,Int)->Unit) {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8) }
@@ -692,9 +757,9 @@ class RecordingsActivity : AppCompatActivity() {
     }
     private fun confirmDelete(jobs: List<RecordingSchedule.Job>) {
         if(jobs.isEmpty()) return
-        val label=if(jobs.size==1) jobs.single().title else "${jobs.size} selected recordings"
+        val label=if(jobs.size==1) recordingLabel(jobs.single().title, jobs.single().start) else "${jobs.size} selected recordings"
         AlertDialog.Builder(this).setTitle(if(jobs.size==1) "Delete recording?" else "Delete ${jobs.size} recordings?")
-            .setMessage("Delete $label from their saved storage and remove them from Recordings? This cannot be undone.")
+            .setMessage("Permanently delete $label?\n\nFuture recordings will stay scheduled. This cannot be undone.")
             .setNegativeButton("Keep",null)
             .setPositiveButton("Delete") { _, _ ->
                 val progress=AlertDialog.Builder(this).setMessage("Deleting ${jobs.size} recording(s)...").setCancelable(false).create()

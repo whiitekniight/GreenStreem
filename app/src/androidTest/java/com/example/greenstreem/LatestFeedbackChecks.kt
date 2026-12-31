@@ -246,7 +246,7 @@ internal class LatestFeedbackChecks(private val i: Instrumentation) {
     }
     private fun testPlayingRows(activity: SeriesDetailsActivity) {
         val rows = activity.findViewById<RecyclerView>(R.id.rvEpisodes)
-        val adapter = EpgRowAdapter(10,ScrollSync(),{_,_->},{_,_->},{_,_->},{})
+        val adapter = EpgRowAdapter(10,ScrollSync(),false,220,64,{null},{_,_->},{_,_->},{_,_->},{})
         val now = System.currentTimeMillis()/1000
         val channels = (1..100).map { Channel(id=it.toLong(),name="Channel $it",logoUrl="",group="Fixture",streamUrl="http://example.org/$it.ts",number=it) }
         val listing = XtreamEpgListing(id="1",epgId="1",description="",start="",end="",title="Current program",startTimestamp=now-1800,stopTimestamp=now+1800)

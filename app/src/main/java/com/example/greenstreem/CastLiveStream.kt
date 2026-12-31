@@ -49,14 +49,23 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
     private var audioTrackId: Int?=null
     private val source=DefaultHttpDataSource.Factory().setUserAgent(media.headers.entries.firstOrNull { it.key.equals("User-Agent",true) }?.value ?: "VLC/3.0.21 LibVLC/3.0.21")
         .setDefaultRequestProperties(media.headers).setConnectTimeoutMs(10000).setReadTimeoutMs(15000).setAllowCrossProtocolRedirects(true).createDataSource()
-    private val worker=Thread({ produce() },"Cast audio compatibility")
+    // A file must wait for the receiver. It must never run to the end in the
+    // background, drop unwatched segments or reconnect at EOF like a live stream.
+    @Volatile private var finished=false
+    @Volatile private var consumed=-1
+    private val worker=Thread({ if(media.live) produce() else produceFile() },"Cast audio compatibility")
     init { directory.mkdirs();worker.start() }
-    fun ready()=synchronized(segments) { segments.size>=2 }
+    fun ready()=synchronized(segments) { segments.size>=2 || (finished && segments.isNotEmpty()) }
     fun playlist(): String=synchronized(segments) {
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:${kotlin.math.ceil(segments.maxOfOrNull { it.duration } ?: 12.0).toInt()}\n#EXT-X-MEDIA-SEQUENCE:${segments.firstOrNull()?.number ?: 0}\n#EXT-X-DISCONTINUITY-SEQUENCE:$discontinuitySequence\n"+
-            segments.joinToString("") { (if(it.discontinuity) "#EXT-X-DISCONTINUITY\n" else "")+"#EXTINF:${String.format(Locale.US,"%.3f",it.duration)},\n${it.number}.ts\n" }
+            segments.joinToString("") { (if(it.discontinuity) "#EXT-X-DISCONTINUITY\n" else "")+"#EXTINF:${String.format(Locale.US,"%.3f",it.duration)},\n${it.number}.ts\n" } +
+            if(finished) "#EXT-X-ENDLIST\n" else ""
     }
-    fun segment(number: Int): ByteArray?=synchronized(segments) { segments.firstOrNull { it.number==number }?.file?.readBytes() }
+    fun segment(number: Int, consume: Boolean = true): ByteArray?=synchronized(segments) {
+        segments.firstOrNull { it.number==number }?.file?.readBytes()?.also {
+            if (consume) consumed=maxOf(consumed,number)
+        }
+    }
     fun continuous(): InputStream=object: InputStream() {
         private var next=synchronized(segments) { segments.firstOrNull()?.number ?: 0 }
         private var current: ByteArrayInputStream?=null
@@ -67,15 +76,19 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
                 current?.let { val count=it.read(bytes,offset,length);if(count>=0)return count;current=null;next++ }
                 val data=synchronized(segments) {
                     segments.firstOrNull()?.let { if(next<it.number) next=it.number }
-                    segments.firstOrNull { it.number==next }?.file?.readBytes()
+                    segment(next)
                 }
                 if(data!=null)current=ByteArrayInputStream(data)
-                else { if(failure!=null)return -1;Thread.sleep(100) }
+                else { if(failure!=null || finished)return -1;Thread.sleep(100) }
             }
             return -1
         }
     }
     private fun rotate(time: Long) {
+        if (!media.live) {
+            while (!stopped && sequence > consumed + 4) Thread.sleep(60)
+            if (stopped) throw InterruptedIOException()
+        }
         segmentOutput?.close()
         segmentFile?.let { file -> synchronized(segments) {
             segments.add(Segment(sequence++,file,(time-segmentStart).coerceAtLeast(1)/1e6,segmentDiscontinuity))
@@ -97,7 +110,8 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
                 if(mux==null && !key)return
                 check(mux==null || time-segmentStart<30_000_000) { "The stream has no usable video keyframes" }
                 if(key && (mux==null || time-segmentStart>=3_000_000)) rotate(time)
-                val dts=transportClocks.decodeTime(time,timestamps.timestampOffsetUs)
+                val dts=if (timestamps.timestampOffsetUs != C.TIME_UNSET)
+                    transportClocks.decodeTime(time,timestamps.timestampOffsetUs) else null
                 if(dts!=null && !reportedDecodeClock) { reportedDecodeClock=true;android.util.Log.i("GreenStreemCast","Original video decode timing retained") }
                 if(key) mux?.tables()
                 val prefix=if(key) format.initializationData.fold(ByteArray(0)) { all,data -> all+data } else ByteArray(0)
@@ -201,6 +215,78 @@ internal class CastLiveStream(private val media: CastSupport.Media, private val 
         // Drop only the unfinished segment. Published segments remain available to TVs.
         runCatching { segmentOutput?.close() };segmentOutput=null
         segmentFile?.delete();segmentFile=null;mux=null
+    }
+    /** Only used after a receiver rejects a file. Read the revocable local URL
+     * with range support, preserve AVC frames, and turn the first audio track into AAC. */
+    private fun produceFile() {
+        try {
+            val ts = media.url.endsWith(".ts")
+            val extractor: Extractor = if (ts) {
+                TsExtractor(TsExtractor.MODE_SINGLE_PMT, timestamps, DefaultTsPayloadReaderFactory())
+            } else {
+                val choices = DefaultExtractorsFactory().createExtractors()
+                choices.first { if (media.url.endsWith(".mp4")) it is androidx.media3.extractor.mp4.Mp4Extractor
+                    else it is androidx.media3.extractor.mkv.MatroskaExtractor }
+            }
+            var seek: SeekMap? = null
+            var videoId: Int? = null
+            var resumed = media.position <= 0
+            val data = DataSpec(android.net.Uri.parse(media.url))
+            fun open(offset: Long): DefaultExtractorInput {
+                source.close()
+                val length = source.open(data.subrange(offset))
+                val reader = androidx.media3.common.DataReader { bytes, start, count ->
+                    val n = source.read(bytes, start, count)
+                    if (ts && n > 0) transportClocks.consume(bytes, start, n)
+                    n
+                }
+                return DefaultExtractorInput(reader, offset, if (length < 0) length else offset + length)
+            }
+            try {
+                extractor.init(object : ExtractorOutput {
+                    override fun track(id: Int, type: Int): TrackOutput {
+                        if (type == C.TRACK_TYPE_VIDEO && (videoId == null || videoId == id)) {
+                            videoId = id
+                            return Track()
+                        }
+                        if (type == C.TRACK_TYPE_AUDIO && (audioTrackId == null || audioTrackId == id)) {
+                            audioTrackId = id
+                            return Track()
+                        }
+                        return DummyTrackOutput()
+                    }
+                    override fun endTracks() = Unit
+                    override fun seekMap(seekMap: SeekMap) { seek = seekMap }
+                })
+                var input = open(0)
+                val holder = PositionHolder()
+                while (!stopped) {
+                    val action = extractor.read(input, holder)
+                    if (action == Extractor.RESULT_END_OF_INPUT) break
+                    if (action == Extractor.RESULT_SEEK) {
+                        input = open(holder.position)
+                        continue
+                    }
+                    val index = seek
+                    if (!resumed && index != null) {
+                        resumed = true
+                        if (index.isSeekable && mux == null) {
+                            val point = index.getSeekPoints(media.position * 1000).first
+                            extractor.seek(point.position, point.timeUs)
+                            input = open(point.position)
+                        }
+                    }
+                }
+                if (!stopped) {
+                    check(mux != null) { "No compatible video track found for this TV." }
+                    drainAudio()
+                    rotate(lastSampleTimeUs)
+                    finished = true
+                }
+            } finally { extractor.release() }
+        } catch (error: Exception) {
+            if (!stopped) failure = "The TV needs a compatible H.264 video. You can continue on this device."
+        } finally { resetInput() }
     }
     private fun produce() {
         var retries=0
