@@ -4,6 +4,7 @@ package com.example.greenstreem
 class RecordingLifecycleTest : android.app.Instrumentation() {
     private var nativeCastTarget: String?=null
     private var castVodUi=false
+    private var castStartup=false
     private var fullscreenUi=false
     private var nextEpisodeUi=false
     private var latestUi=false
@@ -20,6 +21,7 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
     private var seriesFixture: String? = null
     override fun onCreate(arguments: android.os.Bundle?) {
         seriesFixture = arguments?.getString("seriesFixture")
+        castStartup=arguments?.getString("castStartup")=="true"
         argumentsForLibrary = arguments?.getString("libraryUi") == "true"
         argumentsForCasts = arguments?.getString("castFiles") == "true"
         castVodUi=arguments?.getString("castVodUi")=="true"; fullscreenUi=arguments?.getString("fullscreenUi")=="true"; nextEpisodeUi=arguments?.getString("nextEpisodeUi")=="true"; latestPause=arguments?.getString("latestPause")=="true"; latestUi=arguments?.getString("latestUi")=="true" || latestPause; recoveryUi=arguments?.getString("recoveryUi")=="true"; improvementsUi=arguments?.getString("improvementsUi")=="true"; priorityUi=arguments?.getString("priorityUi")=="true";guideUi=arguments?.getString("guideUi")=="true"; nativeCastTarget=arguments?.getString("nativeCastTarget"); permissionUi=arguments?.getString("permissionUi")=="true";storageProbe=arguments?.getString("storageProbe")=="true";fallbackUi=arguments?.getString("fallbackUi")=="true"; super.onCreate(arguments); start() }
@@ -42,6 +44,12 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
                 CastFileChecks(this).run()
                 result.putString("stream", "PASS: recording metadata, ranges, continuous and HLS compatibility playback")
                 finish(-1, result)
+                return
+            }
+            if(castStartup) {
+                CastVodChecks(this).run(checkDisplay=false)
+                result.putString("stream","PASS: protected movie, clean start, resume, controls, recording and local fallback")
+                finish(-1,result)
                 return
             }
             if(castVodUi) { CastVodChecks(this).run() }

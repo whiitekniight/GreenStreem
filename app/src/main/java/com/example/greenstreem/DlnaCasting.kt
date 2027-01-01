@@ -84,7 +84,18 @@ internal object DlnaCasting {
     fun load(device: Device,media: CastSupport.Media) {
         val sourceMime=media.mimeHint ?: CastSupport.mime(media.url)
         val mime=if(sourceMime=="video/mp2t") "video/mpeg" else sourceMime
-        val metadata="<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>${CastSupport.xml(media.title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo=\"http-get:*:${mime}:*\">${CastSupport.xml(media.url)}</res></item></DIDL-Lite>"
+        // Some Samsung TVs decide which controls to enable before any HTTP
+        // response. Advertise byte seeking only for actual range-backed files.
+        val resource = if (!media.live && media.proxied && media.seekableSize > 0) {
+            val duration = if (media.durationMs > 0) {
+                val ms=media.durationMs
+                val time=String.format(java.util.Locale.US,"%d:%02d:%02d.%03d",
+                    ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
+                " duration=\"$time\""
+            } else ""
+            "protocolInfo=\"http-get:*:$mime:${CastFileFormat.features(true)}\" size=\"${media.seekableSize}\"$duration"
+        } else "protocolInfo=\"http-get:*:$mime:*\""
+        val metadata="<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>${CastSupport.xml(media.title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res $resource>${CastSupport.xml(media.url)}</res></item></DIDL-Lite>"
         // Samsung rejects a new Play transition if the previous resource is still active.
         runCatching { action(device,"Stop") }
         try {
@@ -95,17 +106,32 @@ internal object DlnaCasting {
             soap(device,"SetAVTransportURI",listOf("InstanceID" to "0","CurrentURI" to media.url,"CurrentURIMetaData" to ""))
         }
         soap(device,"Play",listOf("InstanceID" to "0","Speed" to "1"))
-        if(!media.live && media.position>0) runCatching { seek(device,media.position) }
+    }
+
+    // Called only after PLAYING. A new cast often has only a second or two
+    // of local progress. Seeking then can race the TV opening its first range.
+    fun resumeAfterStart(device: Device, media: CastSupport.Media) {
+        if (media.live || media.position < 5000) return
+        if (media.durationMs > 0 && media.position >= media.durationMs) return
+        // Resuming is optional. A TV rejecting Seek must not reload the movie.
+        runCatching { seek(device,media.position) }
     }
     fun action(device: Device,action: String) { soap(device,action,if(action=="Play") listOf("InstanceID" to "0","Speed" to "1") else listOf("InstanceID" to "0")) }
     fun playing(device: Device)=parse(soap(device,"GetTransportInfo",listOf("InstanceID" to "0"))).value("CurrentTransportState")=="PLAYING"
-    fun position(device: Device): Long {
-        val parts=parse(soap(device,"GetPositionInfo",listOf("InstanceID" to "0"))).value("RelTime").split(':')
+    private fun positionInfo(device: Device) = parse(soap(device,"GetPositionInfo",listOf("InstanceID" to "0")))
+    private fun Element.positionMs(): Long {
+        val parts=value("RelTime").trim().split(':')
         require(parts.size==3) { "This TV does not report a seek position" }
-        return ((parts[0].toLong()*3600+parts[1].toLong()*60)*1000+(parts[2].toDouble()*1000).toLong())
+        val h=parts[0].toLong()
+        val m=parts[1].toLong()
+        val s=parts[2].toDouble()
+        require(h in 0..9999 && m in 0..59 && s>=0 && s<60) { "Invalid TV playback time" }
+        return (h*3600+m*60)*1000+(s*1000).toLong()
     }
+    fun position(device: Device) = positionInfo(device).positionMs()
+
     fun seek(device: Device,position: Long) {
         val seconds=(position.coerceAtLeast(0)/1000)
-        soap(device,"Seek",listOf("InstanceID" to "0","Unit" to "REL_TIME","Target" to "%02d:%02d:%02d".format(seconds/3600,seconds/60%60,seconds%60)))
+        soap(device,"Seek",listOf("InstanceID" to "0","Unit" to "REL_TIME","Target" to "%02d:%02d:%02d".format(java.util.Locale.US,seconds/3600,seconds/60%60,seconds%60)))
     }
 }

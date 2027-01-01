@@ -35,12 +35,58 @@ class DlnaCastingTest {
         server.start(5000,true)
         try {
             val device=DlnaCasting.Device("Test TV","http://127.0.0.1:${server.listeningPort}/control","urn:schemas-upnp-org:service:AVTransport:1")
-            DlnaCasting.load(device,CastSupport.Media("http://192.0.2.1/video.mp4?a=1&b=2","A & B",position=30_000))
+            val resume=CastSupport.Media("http://192.0.2.1/video.mp4?a=1&b=2","A & B",position=30_000)
+            DlnaCasting.load(device,resume)
+            assertEquals(listOf("Stop","SetAVTransportURI","Play"),actions.toList())
             assertTrue(DlnaCasting.playing(device))
+            DlnaCasting.resumeAfterStart(device,resume.copy(position=1200))
+            DlnaCasting.resumeAfterStart(device,resume.copy(position=4999))
+            DlnaCasting.resumeAfterStart(device,resume.copy(live=true))
+            DlnaCasting.resumeAfterStart(device,resume.copy(durationMs=30000))
+            assertFalse("Seek" in actions)
+            DlnaCasting.resumeAfterStart(device,resume)
             DlnaCasting.action(device,"Pause"); DlnaCasting.action(device,"Stop")
-            assertEquals(listOf("Stop","SetAVTransportURI","Play","Seek","GetTransportInfo","Pause","Stop"),actions.toList())
+            assertEquals(listOf("Stop","SetAVTransportURI","Play","GetTransportInfo","Seek","Pause","Stop"),actions.toList())
             assertTrue(bodies[1].contains("video.mp4?a=1&amp;b=2"))
-            assertTrue(bodies[3].contains("00:00:30"))
+            assertTrue(bodies[4].contains("00:00:30"))
+            val movie=CastSupport.Media("http://192.0.2.1/movie.mp4","Test",proxied=true,
+                durationMs=60000L,seekableSize=9558899L)
+            fun metadata(media: CastSupport.Media): String {
+                DlnaCasting.load(device,media)
+                val xml=bodies[bodies.lastIndex-1]
+                val doc=javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml.byteInputStream())
+                return doc.getElementsByTagName("CurrentURIMetaData").item(0).textContent
+            }
+            val mp4=metadata(movie)
+            assertTrue(mp4.contains("http-get:*:video/mp4:${CastFileFormat.features(true)}\" size=\"9558899\" duration=\"0:01:00.000\""))
+            val ts=metadata(movie.copy(url="http://192.0.2.1/video.ts",durationMs=60032,seekableSize=10143728))
+            assertTrue(ts.contains("http-get:*:video/mpeg:${CastFileFormat.features(true)}\" size=\"10143728\" duration=\"0:01:00.032\""))
+            assertFalse(metadata(movie.copy(durationMs=0)).contains("duration="))
+            assertFalse(metadata(movie.copy(seekableSize=0)).contains("DLNA.ORG_OP="))
+            assertFalse(metadata(movie.copy(live=true)).contains("DLNA.ORG_OP="))
+        } finally { server.stop() }
+    }
+    @Test fun readsSamsungPositionAndRejectsMalformedClocks() {
+        val url = "http://192.168.1.60/one/movie.mp4"
+        val time = java.util.concurrent.atomic.AtomicReference("0:00:01.200")
+        val server = object : fi.iki.elonen.NanoHTTPD("127.0.0.1",0) {
+            override fun serve(s: IHTTPSession): Response {
+                s.parseBody(mutableMapOf())
+                val value = when (s.headers["soapaction"].orEmpty().substringAfter('#').trim('"')) {
+                    "GetPositionInfo" -> "<TrackURI>$url</TrackURI><RelTime>${time.get()}</RelTime>"
+                    else -> error("Unexpected command")
+                }
+                return newFixedLengthResponse(Response.Status.OK,"text/xml","<Envelope><Body>$value</Body></Envelope>")
+            }
+        }
+        server.start(5000,true)
+        try {
+            val tv = DlnaCasting.Device("TV","http://127.0.0.1:${server.listeningPort}/control","urn:schemas-upnp-org:service:AVTransport:1")
+            assertEquals(1200L,DlnaCasting.position(tv))
+            for (invalid in listOf("NOT_IMPLEMENTED","", "0:60:01", "0:00:-1", "0:00:NaN")) {
+                time.set(invalid)
+                assertTrue(runCatching { DlnaCasting.position(tv) }.isFailure)
+            }
         } finally { server.stop() }
     }
     @Test fun retriesResourceRejectionOnceWithoutMetadataBeforePlaying() {

@@ -242,7 +242,7 @@ class SharedRecordingsActivity: AppCompatActivity() {
         setContentView(casting.wrapPlayer(view,{
             val relay=if(peer==null) CastSupport.Relay(item.job?.file ?: Uri.parse(item.uri).lastPathSegment?.substringAfterLast('/') ?: "recording.ts",item.size,item)
                 else CastSupport.Relay("recording.ts",item.size,remoteUrl=base(peer)+"/file/${item.id}",headers=mapOf("Authorization" to "Bearer ${token(peer)}"))
-            CastSupport.Media("",item.title,position=CastSupport.position(player),relay=relay)
+            CastSupport.Media("",item.title,position=CastSupport.position(player),relay=relay,durationMs=CastSupport.duration(player))
         }) { player?.pause() })
     }
     override fun onStop() { discovery?.stop(); discovery=null; player?.release(); player=null; super.onStop() }

@@ -209,7 +209,8 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
             CastMediaRelayService.begin(activity.applicationContext,relay)
             repeat(40) {
                 val url=withContext(Dispatchers.IO) { CastMediaRelayService.url(renderer?.endpoint) }
-                if(url!=null) return media.copy(url=url,headers=emptyMap(),proxied=true,mimeHint=relay.contentType)
+                if(url!=null) return media.copy(url=url,headers=emptyMap(),proxied=true,mimeHint=relay.contentType,
+                    seekableSize=relay.size)
                 delay(100)
             }
             error("Could not cast this recording. Check storage and Wi-Fi.")
@@ -228,7 +229,8 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 CastMediaRelayService.beginVod(activity.applicationContext,relay)
                 repeat(40) {
                     val url=withContext(Dispatchers.IO) { CastMediaRelayService.vodUrl(renderer?.endpoint) }
-                    if(url!=null)return media.copy(url=url,headers=emptyMap(),googleUrl=null,proxied=true,mimeHint=info.mime)
+                    if(url!=null)return media.copy(url=url,headers=emptyMap(),googleUrl=null,proxied=true,mimeHint=info.mime,
+                        seekableSize=if (info.seekable && info.size>0) info.size else 0L)
                     delay(100)
                 }
                 error("Could not prepare movie casting. Check Wi-Fi and try again.")
@@ -245,7 +247,7 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         CastMediaRelayService.compatible(activity.applicationContext, file)
         repeat(250) {
             val url = withContext(Dispatchers.IO) { CastMediaRelayService.liveUrl(renderer == null, renderer?.endpoint) }
-            if (url != null) return file.copy(url = url, position = 0,
+            if (url != null) return file.copy(url = url, position = 0, seekableSize = 0, durationMs = 0,
                 mimeHint = if (renderer == null) "application/x-mpegURL" else "video/mpeg")
             delay(100)
         }
@@ -258,7 +260,11 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
                 DlnaCasting.load(device, file)
                 repeat(12) {
                     delay(500)
-                    if (DlnaCasting.playing(device)) return@withContext true
+                    if (DlnaCasting.playing(device)) {
+                        ensureActive()
+                        DlnaCasting.resumeAfterStart(device, file)
+                        return@withContext true
+                    }
                 }
                 false
             } catch (e: DlnaCasting.TransportError) {

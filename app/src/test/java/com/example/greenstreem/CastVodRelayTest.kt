@@ -8,6 +8,48 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 
 class CastVodRelayTest {
+    @Test fun interruptedTvRequestsContinueAtExactOffsetOrFailClosed() {
+        val data=ByteArray(8192) { (it%251).toByte() }
+        val requests=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val mode=java.util.concurrent.atomic.AtomicReference("valid")
+        val origin=object : NanoHTTPD("127.0.0.1",0) {
+            override fun serve(s:IHTTPSession):Response {
+                val range=s.headers["range"]
+                val part=RecordingByteRange.parse(range,data.size.toLong())
+                requests.add(range ?: "full")
+                val retry=requests.size>1
+                val ignore=retry && mode.get()=="ignore"
+                val start=if(ignore) 0L else part.start
+                val size=if(ignore) data.size.toLong() else part.length
+                val cut=if((!retry || mode.get()=="twice") && size>1024) 1193 else size.toInt()
+                return newFixedLengthResponse(if(range==null || ignore) Response.Status.OK else Response.Status.PARTIAL_CONTENT,
+                    "video/mp4",data.inputStream(start.toInt(),cut),size).apply {
+                    addHeader("Connection","close")
+                    addHeader("ETag",if(retry && mode.get()=="changed") "\"two\"" else "\"one\"")
+                    if(range!=null && !ignore) addHeader("Content-Range","bytes $start-${start+size-1}/${data.size}")
+                }
+            }
+        }
+        origin.start(5000,true)
+        val relay=CastVodRelay(CastSupport.Media("http://127.0.0.1:${origin.listeningPort}/movie.mp4","Test"))
+        try {
+            relay.probe()
+            fun fetch(range:String?)=relay.serve(false,range).data.use { it.readBytes() }
+            requests.clear()
+            assertArrayEquals(data,fetch(null))
+            assertEquals(listOf("full","bytes=1193-8191"),requests.toList())
+            requests.clear()
+            assertArrayEquals(data.copyOfRange(400,4501),fetch("bytes=400-4500"))
+            assertEquals(listOf("bytes=400-4500","bytes=1593-4500"),requests.toList())
+            for (failure in listOf("ignore","changed","twice")) {
+                mode.set(failure)
+                requests.clear()
+                assertTrue(runCatching { fetch(null) }.exceptionOrNull() is java.io.IOException)
+                assertEquals(2,requests.size)
+            }
+        } finally { relay.close();origin.stop() }
+    }
+
     @Test fun protectedRedirectedMovieSupportsHeadSeekSuffixAndErrors() {
         val bytes=ByteArray(4096) { it.toByte() }
         val redirects=AtomicInteger()

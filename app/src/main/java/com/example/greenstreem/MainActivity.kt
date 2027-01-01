@@ -2223,7 +2223,8 @@ class MainActivity : FragmentActivity() {
         return url?.let { CastSupport.Media(it,currentVodTitle ?: currentChannel?.name ?: "GreenStreem",currentVodUrl==null,
                 if(currentVodUrl==null) 0 else CastSupport.position(player),
                 IPTV_PLAYER_HEADERS + ("User-Agent" to IPTV_PLAYER_USER_AGENT),
-                googleUrl=if(currentVodUrl==null) CastMediaUrls.googleLive(it,currentLivePlaybackUrls) else null) }
+                googleUrl=if(currentVodUrl==null) CastMediaUrls.googleLive(it,currentLivePlaybackUrls) else null,
+                durationMs=if(currentVodUrl==null) 0L else CastSupport.duration(player)) }
     }
 
     private fun setupMovieControls() {

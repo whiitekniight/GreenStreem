@@ -18,7 +18,7 @@ internal class CastVodChecks(private val i: Instrumentation) {
         while(SystemClock.uptimeMillis()<end) { if(check())return;Thread.sleep(100) }
         error(message)
     }
-    fun run() {
+    fun run(checkDisplay: Boolean = true) {
         val c=i.targetContext
         check(c.packageName.endsWith(".feedbackcheck"))
         val bytes=i.context.assets.open("feedback-vod.mp4").use { it.readBytes() }
@@ -60,15 +60,18 @@ internal class CastVodChecks(private val i: Instrumentation) {
                 if(action=="SetAVTransportURI") {
                     val doc=javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(body["postData"]!!.byteInputStream())
                     val url=doc.getElementsByTagName("CurrentURI").item(0).textContent
+                    val metadata=doc.getElementsByTagName("CurrentURIMetaData").item(0).textContent
                     trace.add("uri=$url")
                     val connection=URL(url).openConnection() as HttpURLConnection
                     try {
                         connection.requestMethod="HEAD";connection.setRequestProperty("Connection","close");connection.readTimeout=5000
                         trace.add("source=${connection.responseCode}/${connection.contentLengthLong}")
                         val acceptable = if (requireStream.get()) {
-                            url.endsWith("/stream.ts") && connection.contentType == "video/mpeg"
+                            url.endsWith("/stream.ts") && connection.contentType == "video/mpeg" &&
+                                "DLNA.ORG_OP=01" !in metadata && " size=" !in metadata
                         } else {
-                            connection.contentLengthLong == bytes.size.toLong() &&
+                            "DLNA.ORG_OP=01" in metadata && "size=\"${bytes.size}\"" in metadata &&
+                                "duration=\"0:03:00.000\"" in metadata && connection.contentLengthLong == bytes.size.toLong() &&
                                 connection.contentType == "video/mp4" && connection.getHeaderField("Accept-Ranges") == "bytes"
                         }
                         if(connection.responseCode!=200 || !acceptable)
@@ -80,19 +83,30 @@ internal class CastVodChecks(private val i: Instrumentation) {
                     loads.add(url)
                 }
                 if(action=="Play")ui { player.setMediaItem(MediaItem.fromUri(loads.last()));player.prepare();player.play() }
+                if(action=="Pause")ui { player.pause() }
                 if(action=="Stop")ui { player.stop() }
                 if(action=="Seek") {
                     val doc=javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(body["postData"]!!.byteInputStream())
                     val parts=doc.getElementsByTagName("Target").item(0).textContent.split(':').map { it.toLong() }
-                    ui { player.seekTo((parts[0]*3600+parts[1]*60+parts[2])*1000) }
+                    val target=(parts[0]*3600+parts[1]*60+parts[2])*1000
+                    check(ui { player.isPlaying }) { "Seek before PLAYING" }
+                    ui { player.seekTo(target) }
                 }
-                val value=if(action=="GetTransportInfo") "<CurrentTransportState>${if(ui { player.isPlaying }) "PLAYING" else "STOPPED"}</CurrentTransportState>" else ""
+                val value=when(action) {
+                    "GetTransportInfo" -> "<CurrentTransportState>${if(ui { player.isPlaying }) "PLAYING" else "STOPPED"}</CurrentTransportState>"
+                    "GetPositionInfo" -> {
+                        val pos=ui { player.currentPosition }
+                        val time=String.format(java.util.Locale.US,"00:%02d:%02d.%03d",pos/60000,(pos/1000)%60,pos%1000)
+                        "<TrackURI>${loads.last()}</TrackURI><RelTime>$time</RelTime>"
+                    }
+                    else -> ""
+                }
                 return newFixedLengthResponse(Response.Status.OK,"text/xml","<Envelope><Body>$value</Body></Envelope>")
             }
         }
         renderer.start(5000,true)
         val device=DlnaCasting.Device("Strict OLED fixture","http://${CastSupport.localAddress()}:${renderer.listeningPort}/control","urn:schemas-upnp-org:service:AVTransport:1")
-        val media=CastSupport.Media("http://127.0.0.1:${provider.listeningPort}/locked.mp4","Protected movie",position=30000,headers=headers)
+        val media=CastSupport.Media("http://127.0.0.1:${provider.listeningPort}/locked.mp4","Protected movie",position=30000,headers=headers,durationMs=180000)
         var controller:TvCastingController?=null
         try {
             val failure=runCatching { DlnaCasting.load(device,media) }.exceptionOrNull()
@@ -103,9 +117,16 @@ internal class CastVodChecks(private val i: Instrumentation) {
             main=i.startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("play_url","http://127.0.0.1:${provider.listeningPort}/local.mp4").putExtra("media_title","Local fixture").putExtra("resume_key","movie_fixture")) as MainActivity
             val activity=main
-            verifyDisplayDuringPlayback(activity)
+            if (checkDisplay) verifyDisplayDuringPlayback(activity)
+            else waitFor("Initial local playback did not start") {
+                ui { activity.findViewById<androidx.media3.ui.PlayerView>(R.id.playerView).player?.isPlaying == true }
+            }
             controller=ui { MainActivity::class.java.getDeclaredMethod("getTvCasting").apply { isAccessible=true }.invoke(activity) as TvCastingController }
             val cast=controller
+            fun command(action: String, delta: Long=0L) = ui {
+                TvCastingController::class.java.getDeclaredMethod("command",String::class.java,Long::class.javaPrimitiveType)
+                    .apply { isAccessible=true }.invoke(cast,action,delta)
+            }
             ui {
                 activity.findViewById<androidx.media3.ui.PlayerView>(R.id.playerView).player=player
                 TvCastingController::class.java.getDeclaredMethod("loadDlna",DlnaCasting.Device::class.java,CastSupport.Media::class.java,kotlin.jvm.functions.Function0::class.java)
@@ -116,31 +137,39 @@ internal class CastVodChecks(private val i: Instrumentation) {
                 "Receiver HEAD must use metadata from the authorized probe without reopening the provider"
             }
             val first=loads.last();check(first!=media.url && first.contains("/movie.mp4"))
-            ui { player.seekTo(60000) }
+            command("seek",30000)
             waitFor("Relayed movie could not seek") { ui { player.isPlaying && player.currentPosition>=60000 } }
-            val next=media.copy(url=media.url.replace("locked.mp4","locked-2.mp4"),title="Second movie")
+            val next=media.copy(url=media.url.replace("locked.mp4","locked-2.mp4"),title="Second movie",position=1200)
             ui { check(cast.replaceMedia(next)) }
             waitFor("Changing movies did not replace capability URL") { loads.size>=2 && loads.last()!=first && ui { player.isPlaying } }
+            waitFor("Second movie stalled at startup") { ui { player.isPlaying && player.currentPosition in 2600L..10000L } }
+            check(trace.count { it=="Seek" }==2 && "Pause" !in trace) { "Unexpected transport command for a fresh start" }
             val stale=URL(first).openConnection() as HttpURLConnection
             try { check(stale.responseCode==404) { "Old movie URL was not revoked" } } finally { stale.disconnect() }
             requireStream.set(true)
             ui { check(cast.replaceMedia(media.copy(position=0))) }
             waitFor("No automatic retry after TV rejected the original container") {
-                loads.last().endsWith("/stream.ts") && ui { cast.isCasting && player.isPlaying && player.currentPosition > 500 }
+                loads.last().endsWith("/stream.ts") && ui { cast.isCasting && player.isPlaying && player.currentPosition >= 1200 }
             }
+            check(trace.count { it=="Seek" }==2) { "A compatibility stream received an invalid seek" }
             // The GreenStreem recorder serves authenticated, extensionless URLs.
             // Exercise a second protected handoff with a misleading recording name.
             val movieStream = loads.last()
             val remote = CastSupport.Relay("recording.ts", bytes.size.toLong(),
                 remoteUrl=media.url.replace("locked.mp4","locked/recording/content"), headers=headers)
-            ui { check(cast.replaceMedia(CastSupport.Media("", "Server recording", relay=remote))) }
+            val started=java.util.concurrent.atomic.AtomicBoolean()
+            ui { check(cast.replaceMedia(CastSupport.Media("", "Server recording", relay=remote)) { started.set(true) }) }
             waitFor("No retry after rejected server recording") {
-                loads.last() != movieStream && loads.last().endsWith("/stream.ts") &&
+                started.get() && loads.last() != movieStream && loads.last().endsWith("/stream.ts") &&
                     ui { cast.isCasting && player.isPlaying && player.currentPosition > 500 }
             }
             check(trace.any { it.endsWith("/video.mp4") }) { "Incorrect container advertised for the recording" }
+            command("pause")
+            waitFor("Pause command did not reach TV") { "Pause" in trace && ui { !player.playWhenReady } }
+            Thread.sleep(900)
+            check(ui { !player.playWhenReady }) { "Remote playback resumed without a command" }
             requireStream.set(false)
-            ui { TvCastingController::class.java.getDeclaredMethod("command",String::class.java,Long::class.javaPrimitiveType).apply { isAccessible=true }.invoke(cast,"stop",0L) }
+            command("stop")
             waitFor("Stop did not clear casting") { ui { !cast.isCasting } }
             ui {
                 TvCastingController::class.java.getDeclaredMethod("loadDlna",DlnaCasting.Device::class.java,CastSupport.Media::class.java,kotlin.jvm.functions.Function0::class.java)
@@ -153,7 +182,7 @@ internal class CastVodChecks(private val i: Instrumentation) {
                     job?.isCompleted==true && !cast.isCasting && local.isPlaying
                 }
             }
-            android.util.Log.i("CastVodChecks","PASS movie display options, protected movie, compatibility retry, seek, switch, revocation, stop")
+            android.util.Log.i("CastVodChecks","PASS protected movie, compatibility retry, fresh start, pause, seek, switch, revocation, stop")
         } finally {
             ui { controller?.close();main?.finish();player.release() }
             CastMediaRelayService.stop(c);renderer.stop();provider.stop()

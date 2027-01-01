@@ -55,8 +55,10 @@ internal object CastSupport {
     fun xml(value: String)=value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
     fun position(player: androidx.media3.common.Player?): Long =
         if(player==null || player.playbackState==androidx.media3.common.Player.STATE_ENDED) 0 else player.currentPosition.coerceAtLeast(0)
+    fun duration(player: androidx.media3.common.Player?): Long = player?.duration?.takeIf { it > 0 } ?: 0L
     data class Media(val url: String,val title: String,val live: Boolean=false,val position: Long=0,
-                     val headers: Map<String,String> = emptyMap(),val relay: Relay?=null,val googleUrl: String?=null,val proxied: Boolean=false,val mimeHint: String?=null)
+                     val headers: Map<String,String> = emptyMap(),val relay: Relay?=null,val googleUrl: String?=null,val proxied: Boolean=false,val mimeHint: String?=null,
+                     val durationMs: Long=0, val seekableSize: Long=0)
     fun identity(media: Media): String = media.relay?.let { relay ->
         val source=relay.item?.id ?: relay.remoteUrl.ifBlank { relay.name }
         "recording:$source:${relay.name}:${relay.size}"
