@@ -1,6 +1,6 @@
 {
-  "versionCode": 151,
-  "versionName": "1.10.15",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/c12d453e0ba35c03bbe383110cc582270bc7ffdc/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Cast more movies and recordings, search Movies and Series separately, and use smaller Fire TV controls. Record series skips known repeats. Review older timers in Recordings > Series > Review repeats. Delete one saved episode without cancelling future recordings. For computer recording, also update GreenStreem Server to 0.3.2 at greenstreemlabs.com."
+  "versionCode": 152,
+  "versionName": "1.10.16",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/d990d6491d65cfe2b6d3d4f963dbc78f27d0457f/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Improved casting to Samsung TVs. Movies and saved recordings start more reliably, and the 30-second skip buttons work on supported videos. Keep your phone or tablet connected to Wi-Fi while casting."
 }
