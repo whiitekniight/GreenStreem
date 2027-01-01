@@ -258,15 +258,10 @@ internal class TvCastingController(private val activity: FragmentActivity,privat
         withContext(Dispatchers.IO) {
             try {
                 DlnaCasting.load(device, file)
-                repeat(12) {
-                    delay(500)
-                    if (DlnaCasting.playing(device)) {
-                        ensureActive()
-                        DlnaCasting.resumeAfterStart(device, file)
-                        return@withContext true
-                    }
-                }
-                false
+                if (!DlnaCasting.awaitPlayback(device)) return@withContext false
+                ensureActive()
+                DlnaCasting.resumeAfterStart(device, file)
+                true
             } catch (e: DlnaCasting.TransportError) {
                 if (e.upnpCode !in listOf("704", "714", "716") && e.action != "Play") throw e
                 false

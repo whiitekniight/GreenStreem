@@ -8,6 +8,31 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 
 class CastVodRelayTest {
+    @Test fun shutdownRevokesImmediatelyAndCancelsNetworkWorkOffTheCallerThread() = kotlinx.coroutines.runBlocking {
+        val relay = CastVodRelay(CastSupport.Media("https://fixture.invalid/file.mkv", "Test"))
+        val caller = Thread.currentThread()
+        val cancelled = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+        // A TLS close may write bytes. Observe exactly which thread would cancel the socket.
+        val call = java.lang.reflect.Proxy.newProxyInstance(okhttp3.Call::class.java.classLoader,
+            arrayOf(okhttp3.Call::class.java)) { instance, method, args ->
+            when (method.name) {
+                "hashCode" -> System.identityHashCode(instance)
+                "equals" -> instance === args?.firstOrNull()
+                "cancel" -> { cancelled.add(Thread.currentThread()); null }
+                else -> error(method.name)
+            }
+        } as okhttp3.Call
+        @Suppress("UNCHECKED_CAST")
+        val pending = CastVodRelay::class.java.getDeclaredField("calls")
+            .apply { isAccessible = true }.get(relay) as MutableSet<okhttp3.Call>
+        pending.add(call)
+        relay.close()
+        assertTrue(runCatching { relay.serve(true, null) }.exceptionOrNull() is java.io.IOException)
+        relay.closeAndAwait()
+        assertTrue(pending.isEmpty())
+        assertNotSame(caller, cancelled.single())
+    }
+
     @Test fun interruptedTvRequestsContinueAtExactOffsetOrFailClosed() {
         val data=ByteArray(8192) { (it%251).toByte() }
         val requests=java.util.concurrent.CopyOnWriteArrayList<String>()

@@ -4,6 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DlnaCastingTest {
+    @Test fun waitsForSlowSamsungFileWithoutDelayingRejectedFilesForever() = kotlinx.coroutines.runBlocking {
+        var timeMs = 0L
+        val state = java.util.concurrent.atomic.AtomicReference("TRANSITIONING")
+        val renderer = object : fi.iki.elonen.NanoHTTPD("127.0.0.1", 0) {
+            override fun serve(s: IHTTPSession): Response {
+                s.parseBody(mutableMapOf())
+                check(s.headers["soapaction"]?.contains("#GetTransportInfo") == true)
+                return newFixedLengthResponse(Response.Status.OK, "text/xml",
+                    "<Envelope><CurrentTransportState>${state.get()}</CurrentTransportState></Envelope>")
+            }
+        }
+        renderer.start(5000, true)
+        try {
+            val device = DlnaCasting.Device("Samsung", "http://127.0.0.1:${renderer.listeningPort}/control",
+                "urn:schemas-upnp-org:service:AVTransport:1")
+            suspend fun waitFor(initial: String, startsAt: Long = Long.MAX_VALUE): Boolean {
+                timeMs = 0
+                state.set(initial)
+                return DlnaCasting.awaitPlayback(device, { timeMs * 1_000_000 }) {
+                    timeMs += 1000
+                    if (timeMs >= startsAt) state.set("PLAYING")
+                }
+            }
+            assertTrue(waitFor("TRANSITIONING", 10_000L))
+            assertEquals(10_000L, timeMs)
+            assertFalse(waitFor("STOPPED"))
+            assertEquals(6_000L, timeMs)
+            assertFalse(waitFor("TRANSITIONING"))
+            assertEquals(25_000L, timeMs)
+        } finally { renderer.stop() }
+    }
+
     private fun description(control: String="/upnp/control")="""<root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>Living Room &amp; TV</friendlyName><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>$control</controlURL></service></serviceList></device></root>"""
     @Test fun discoversTransportAndResolvesRelativeEndpoint() {
         val device=DlnaCasting.describe(description(),"http://192.168.1.50:1400/description.xml")!!

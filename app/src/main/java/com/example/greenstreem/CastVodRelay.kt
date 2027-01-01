@@ -1,6 +1,10 @@
 package com.example.greenstreem
 
 import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.EOFException
@@ -17,6 +21,13 @@ internal class CastVodRelay(private val media: CastSupport.Media, private val dl
         .readTimeout(30, TimeUnit.SECONDS).followRedirects(true).followSslRedirects(true).build()
     private val calls = ConcurrentHashMap.newKeySet<okhttp3.Call>()
     @Volatile private var closed = false
+    // Cancelling a call or evicting an idle HTTPS connection can write a TLS
+    // close notification. Service callbacks and cast controls run on the UI thread.
+    private val shutdown = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.LAZY) {
+        calls.forEach { it.cancel() }
+        calls.clear()
+        http.connectionPool.evictAll()
+    }
     @Volatile var info = Info(CastSupport.mime(media.url), -1)
         private set
 
@@ -54,6 +65,7 @@ internal class CastVodRelay(private val media: CastSupport.Media, private val dl
     }
 
     fun serve(head: Boolean, range: String?): NanoHTTPD.Response {
+        if (closed) throw IOException("Casting stopped")
         if (head) return headFallback(range).apply {
             addHeader("transferMode.dlna.org", "Streaming")
             addHeader("contentFeatures.dlna.org", CastFileFormat.features(info.seekable))
@@ -175,5 +187,13 @@ internal class CastVodRelay(private val media: CastSupport.Media, private val dl
             }
         }
 
-    override fun close() { closed = true; calls.forEach { it.cancel() }; calls.clear(); http.connectionPool.evictAll() }
+    override fun close() {
+        closed = true
+        shutdown.start()
+    }
+
+    suspend fun closeAndAwait() {
+        close()
+        shutdown.join()
+    }
 }

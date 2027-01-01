@@ -31,7 +31,7 @@ class CastMediaRelayService: Service() {
             val intent=Intent(c,CastMediaRelayService::class.java)
             if(Build.VERSION.SDK_INT>=26)c.startForegroundService(intent) else c.startService(intent)
         }
-        internal fun releaseMovieConnection() { vodSource?.close() }
+        internal suspend fun releaseMovieConnection() { vodSource?.closeAndAwait() }
         internal fun beginVod(c: Context,relay: CastVodRelay) {
             source=null;liveSource=null;vodSource=relay;key=UUID.randomUUID().toString()+UUID.randomUUID().toString()
             val intent=Intent(c,CastMediaRelayService::class.java)

@@ -117,7 +117,23 @@ internal object DlnaCasting {
         runCatching { seek(device,media.position) }
     }
     fun action(device: Device,action: String) { soap(device,action,if(action=="Play") listOf("InstanceID" to "0","Speed" to "1") else listOf("InstanceID" to "0")) }
-    fun playing(device: Device)=parse(soap(device,"GetTransportInfo",listOf("InstanceID" to "0"))).value("CurrentTransportState")=="PLAYING"
+    private fun transportState(device: Device) =
+        parse(soap(device,"GetTransportInfo",listOf("InstanceID" to "0"))).value("CurrentTransportState").trim()
+    fun playing(device: Device) = transportState(device) == "PLAYING"
+
+    // Samsung may spend several seconds opening an MKV and fetching its index.
+    // Replacing the source during TRANSITIONING cancels a valid startup.
+    internal suspend fun awaitPlayback(device: Device, clock: () -> Long = System::nanoTime,
+                                       poll: suspend () -> Unit = { kotlinx.coroutines.delay(500) }): Boolean {
+        val started = clock()
+        while (true) {
+            poll()
+            val state = transportState(device)
+            if (state == "PLAYING") return true
+            val limitMs = if (state == "TRANSITIONING") 25_000L else 6_000L
+            if (clock() - started >= TimeUnit.MILLISECONDS.toNanos(limitMs)) return false
+        }
+    }
     private fun positionInfo(device: Device) = parse(soap(device,"GetPositionInfo",listOf("InstanceID" to "0")))
     private fun Element.positionMs(): Long {
         val parts=value("RelTime").trim().split(':')
