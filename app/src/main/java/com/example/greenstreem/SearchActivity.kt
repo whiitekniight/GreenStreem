@@ -858,7 +858,7 @@ class SearchActivity : AppCompatActivity() {
                 when (which) {
                     0 -> playMovie(movie)
                     1 -> openMovieExternally(url, movie.name)
-                    2 -> MovieDownloads.start(this@SearchActivity, url, movie.name, movie.containerExtension)
+                    2 -> MovieDownloads.start(this@SearchActivity, url, movie.name, movie.containerExtension, poster = movie.streamIcon)
                     3 -> toggleMovieMyList(movie)
                 }
             }

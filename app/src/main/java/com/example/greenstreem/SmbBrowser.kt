@@ -61,6 +61,31 @@ object SmbBrowser {
         }
     }
 
+    private fun movieSmb(target: MovieFolder.Nas, name: String): SmbFile {
+        if (name.isNotEmpty()) require(DownloadRules.video(name, 1, true))
+        return SmbFile(directoryUrl(target.host, target.share, target.folder) + name,
+            context(target.user, target.password, target.mode))
+    }
+
+    internal fun savedMovies(folder: MovieFolder.Nas) = movieSmb(folder, "").use { dir ->
+        check(dir.isDirectory)
+        checkNotNull(dir.listFiles()).mapNotNull { child ->
+            child.use {
+                if (!DownloadRules.video(it.name, 1, true) || !it.isFile) null
+                else SavedMovie(folder, it.name, it.length(), it.lastModified())
+            }
+        }
+    }
+
+    internal fun removeMovie(folder: MovieFolder.Nas, movie: SavedMovie) {
+        movieSmb(folder, movie.name).use { file ->
+            check(file.isFile && file.length() == movie.size && file.lastModified() == movie.modified)
+            file.delete()
+        }
+    }
+
+    internal fun movieFile(movie: SavedMovie) = movieSmb(movie.folder as MovieFolder.Nas, movie.name)
+
     internal fun writeMovie(target: MovieFolder.Nas, name: String, copy: (OutputStream) -> Unit) {
         val ctx = context(target.user, target.password, target.mode)
         val dir = directoryUrl(target.host, target.share, target.folder)

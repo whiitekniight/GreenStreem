@@ -145,6 +145,31 @@ class MainActivity : FragmentActivity() {
     private lateinit var rvCategories: RecyclerView
     private lateinit var categoryPanel: LinearLayout
     private lateinit var librarySearch: TextView
+    private lateinit var libraryDownloads: TextView
+    private var returnToDownloads = false
+    private var resumeLiveAfterDownloads = false
+    private var browsingDownloads = false
+
+    /** Stop the guide's player and pause buffer while a local movie is on screen. */
+    internal fun enterDownloads(): Map<String, List<XtreamVodStream>>? {
+        if (!browsingDownloads) {
+            browsingDownloads = true
+            resumeLiveAfterDownloads = currentMode == ContentMode.LIVE_TV &&
+                currentVodResumeKey == null && player?.playWhenReady == true
+            saveVodResumeProgress()
+            stopVodResumeTicker()
+            livePauseJob?.cancel()
+            livePauseJob = null
+            livePauseActivationRequested = false
+            usingLivePause = false
+            LivePauseService.stop(this)
+            player?.pause()
+            player?.stop()
+            playbackSession?.isActive = false
+        }
+        return cachedVodStreams
+    }
+
     private lateinit var rvRecentChannels: RecyclerView
     private lateinit var rvContent: RecyclerView
     private lateinit var hsvTimeRuler: HorizontalScrollView
@@ -210,6 +235,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun prepareLiveWithPause(url: String, title: String) {
+        if (browsingDownloads) return
         livePauseJob?.cancel()
         livePauseJob=null
         usingLivePause=false
@@ -647,6 +673,11 @@ class MainActivity : FragmentActivity() {
         navRail = findViewById(R.id.navRail) ?: return
         rvCategories = findViewById(R.id.rvCategories) ?: return
         categoryPanel = findViewById(R.id.categoryPanel)
+        libraryDownloads = findViewById(R.id.libraryDownloads)
+        libraryDownloads.setOnClickListener {
+            returnToDownloads = true
+            launchInternalActivity(Intent(this, MyDownloadsActivity::class.java))
+        }
         librarySearch = findViewById(R.id.librarySearch)
         librarySearch.setOnClickListener {
             when (currentMode) {
@@ -856,6 +887,16 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        downloadHost = java.lang.ref.WeakReference(this)
+        browsingDownloads = false
+        if (resumeLiveAfterDownloads) {
+            resumeLiveAfterDownloads = false
+            if (currentMode == ContentMode.LIVE_TV && !tvCasting.isCasting) resumeCurrentLivePlaybackAfterModeSwitch()
+        }
+        if (returnToDownloads) {
+            returnToDownloads = false
+            libraryDownloads.post { if (libraryDownloads.isShown) libraryDownloads.requestFocus() }
+        }
         if(currentVodResumeKey!=null)startVodResumeTicker()
         if (!BuildConfig.PLAY_STORE_BUILD) {
             refreshRecordingMarkers()
@@ -3280,6 +3321,12 @@ class MainActivity : FragmentActivity() {
                 guidePercent = if (compactLibraryMode) 0.78f else 0.46f
             }
         }
+        libraryDownloads.visibility = if (currentMode == ContentMode.MOVIES && currentState == UiState.CATEGORIES)
+            View.VISIBLE else View.GONE
+        if (libraryDownloads.visibility == View.VISIBLE) {
+            libraryDownloads.textSize = if (compactLibraryMode) 13f else 16f
+            libraryDownloads.background = AppearanceTheme.buttonBackground(this)
+        }
         librarySearch.visibility = if (libraryMode && currentState == UiState.CATEGORIES) View.VISIBLE else View.GONE
         if (libraryMode) {
             librarySearch.text = if (currentMode == ContentMode.MOVIES) "Search Movies" else "Search Series"
@@ -5185,7 +5232,7 @@ class MainActivity : FragmentActivity() {
             })
             buttons.addView(compactVodActionButton("Download") {
                 val url = item.directUrl ?: buildVodUrl(item.streamId, item.containerExtension)
-                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension)
+                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension, poster = item.streamIcon ?: vodDetailsCache[item.streamId]?.movieIcon)
             })
         } else if (item is XtreamSeries) {
             buttons.addView(compactVodActionButton("Open") {
@@ -5243,7 +5290,7 @@ class MainActivity : FragmentActivity() {
             })
             vodTopActionsBar.addView(compactVodActionButton("Download") {
                 val url = item.directUrl ?: buildVodUrl(item.streamId, item.containerExtension)
-                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension)
+                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension, poster = item.streamIcon ?: vodDetailsCache[item.streamId]?.movieIcon)
             })
         } else if (item is XtreamSeries) {
             vodTopActionsBar.addView(compactVodActionButton("Open") {
@@ -6407,7 +6454,7 @@ class MainActivity : FragmentActivity() {
 
     private fun restoreCategoryFocus(position: Int, attempt: Int = 0, fromSearch: Boolean = false) {
         // A slow category refresh must not steal focus from Search.
-        if (librarySearch.hasFocus() && !fromSearch) return
+        if ((librarySearch.hasFocus() || libraryDownloads.hasFocus()) && !fromSearch) return
         val count = categoryAdapter.itemCount
         if (count <= 0 || currentState != UiState.CATEGORIES) return
         val target = position.coerceIn(0, count - 1)
@@ -6447,16 +6494,24 @@ class MainActivity : FragmentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN &&
             currentState == UiState.CATEGORIES && ::librarySearch.isInitialized && librarySearch.isShown &&
             rvCategories.findViewHolderForAdapterPosition(0)?.itemView?.hasFocus() == true
-        ) return librarySearch.requestFocus()
-        if (currentState == UiState.CATEGORIES && ::librarySearch.isInitialized && librarySearch.hasFocus()) {
+        ) return (if (libraryDownloads.isShown) libraryDownloads else librarySearch).requestFocus()
+        if (currentState == UiState.CATEGORIES && ::librarySearch.isInitialized &&
+            (librarySearch.hasFocus() || libraryDownloads.hasFocus())) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) restoreCategoryFocus(0, fromSearch = true)
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && librarySearch.hasFocus() && libraryDownloads.isShown)
+                            libraryDownloads.requestFocus()
+                        else restoreCategoryFocus(0, fromSearch = true)
+                    }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP -> return true
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) librarySearch.requestFocus()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) librarySearch.performClick()
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) (if (libraryDownloads.hasFocus()) libraryDownloads else librarySearch).performClick()
                     return true
                 }
             }
@@ -8445,6 +8500,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun switchToNextLivePlaybackUrl(reason: String): Boolean {
+        if (browsingDownloads) return false
         val urls = currentLivePlaybackUrls
         if (urls.isEmpty() || currentLivePlaybackUrlIndex >= urls.lastIndex) return false
         val nextIndex = ((currentLivePlaybackUrlIndex + 1)..urls.lastIndex)
@@ -8486,6 +8542,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun recoverLivePlayback(reason: String): Boolean {
+        if (browsingDownloads) return false
         val liveUrl = currentLivePlaybackUrl ?: return false
         val currentPlayer = player ?: return false
         if(usingLivePause && LivePauseService.readyUrl(liveUrl)!=null && LivePauseService.buffer?.failure==null) {
@@ -8540,6 +8597,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun reconnectCurrentLivePlayback(reason: String): Boolean {
+        if (browsingDownloads) return false
         val liveUrl = currentLivePlaybackUrl ?: return false
         val currentPlayer = player ?: return false
         lastLivePlaybackReconnectAtMs = System.currentTimeMillis()
@@ -8922,6 +8980,8 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
+        internal var downloadHost = java.lang.ref.WeakReference<MainActivity>(null)
+            private set
         private const val TAG = "GreenStreemEpg"
         private const val GUIDE_LEAD_MINUTES = 10
         private const val GUIDE_CURSOR_INSET_DP = 4

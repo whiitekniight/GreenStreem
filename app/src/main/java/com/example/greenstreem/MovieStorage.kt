@@ -43,15 +43,15 @@ internal sealed class MovieFolder(val label: String) {
 
         override fun select(c: Context) {
             prefs(c).edit().putString("kind", if (usbRoot == null) "device" else "usb")
-                .putString("usb", usbRoot).putString("drive", drive).apply {
+                .apply {
                     if (usbRoot == null) {
                         putString(DownloadPrefs.KEY_LOCATION, location)
                         putString(DownloadPrefs.KEY_SUBFOLDER, subfolder)
-                    } else putString("usbFolder", subfolder)
+                    } else putString("usbFolder", subfolder).putString("usb", usbRoot).putString("drive", drive)
                 }.apply()
         }
 
-        private fun mounted(c: Context): File? {
+        internal fun mounted(c: Context): File? {
             if (usbRoot == null) return null
             return RecordingLocalFolders.available(c).firstOrNull {
                 it.removable && it.folder.parent == usbRoot
@@ -76,14 +76,25 @@ internal sealed class MovieFolder(val label: String) {
         // Downloads and Movies are public media folders, including on a removable volume.
         @RequiresApi(29)
         private fun mediaStore(c: Context, root: File?, name: String, probe: Boolean, copy: (OutputStream) -> Unit) {
+            val collection = collection(c, root)
+            val resolver = c.contentResolver
+            publish(collection, resolver, name, probe, copy)
+        }
+
+        @RequiresApi(29)
+        internal fun collection(c: Context, root: File? = mounted(c)): android.net.Uri {
             val volume = if (root == null) MediaStore.VOLUME_EXTERNAL_PRIMARY else {
                 val storage = c.getSystemService(android.os.storage.StorageManager::class.java)
                 val id = storage.getStorageVolume(root)?.uuid ?: error("USB unavailable")
                 MediaStore.getExternalVolumeNames(c).first { it.equals(id, ignoreCase = true) }
             }
-            val collection = if (directory == Environment.DIRECTORY_MOVIES)
+            return if (directory == Environment.DIRECTORY_MOVIES)
                 MediaStore.Video.Media.getContentUri(volume) else MediaStore.Downloads.getContentUri(volume)
-            val resolver = c.contentResolver
+        }
+
+        @RequiresApi(29)
+        private fun publish(collection: android.net.Uri, resolver: android.content.ContentResolver,
+                            name: String, probe: Boolean, copy: (OutputStream) -> Unit) {
             val display = MediaStore.MediaColumns.DISPLAY_NAME
             val relative = MediaStore.MediaColumns.RELATIVE_PATH
             val pending = MediaStore.MediaColumns.IS_PENDING
@@ -151,6 +162,12 @@ internal sealed class MovieFolder(val label: String) {
         fun device(c: Context): Local {
             val p = prefs(c).takeIf { it.contains(DownloadPrefs.KEY_LOCATION) } ?: legacy(c)
             return Local(p.value(DownloadPrefs.KEY_LOCATION).ifBlank { DownloadPrefs.LOCATION_DOWNLOADS }, p.subfolder())
+        }
+
+        fun savedUsb(c: Context): Local? {
+            val p = prefs(c)
+            val root = p.value("usb").takeIf { it.isNotBlank() } ?: return null
+            return Local(DownloadPrefs.LOCATION_MOVIES, p.value("usbFolder"), root, p.value("drive"))
         }
 
         fun current(c: Context): MovieFolder {

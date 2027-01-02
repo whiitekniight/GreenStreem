@@ -356,6 +356,25 @@
                     android:clickable="true"
                     android:visibility="gone" />
 
+                <TextView
+                    android:id="@+id/libraryDownloads"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="42dp"
+                    android:layout_marginHorizontal="8dp"
+                    android:layout_marginTop="6dp"
+                    android:text="My Downloads"
+                    android:gravity="center"
+                    android:drawableStart="@drawable/gs_download"
+                    android:drawablePadding="4dp"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="6dp"
+                    android:textColor="#FFFFFF"
+                    android:textStyle="bold"
+                    android:focusable="true"
+                    android:clickable="true"
+                    android:visibility="gone" />
+
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvCategories"
                     android:layout_width="match_parent"

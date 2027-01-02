@@ -56,6 +56,11 @@ class DownloadSettingsActivity : AppCompatActivity() {
         header.addView(label("Movie downloads", if (narrow) 20 else 25, bold = true).apply {
             setPadding(px(14), 0, 0, 0)
         })
+        (header.getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
+        val openLibrary = storageChip("My Downloads", tint = 0xff3756c5.toInt()) {
+            startActivity(android.content.Intent(this, MyDownloadsActivity::class.java))
+        }
+        if (narrow) section().addView(openLibrary) else header.addView(openLibrary)
         val current = section(strength = .68f)
         current.addView(label("SAVING MOVIES TO", 13, 0xffdce9ff.toInt(), true))
         destination = label("", if (narrow) 17 else 21, bold = true).apply { setPadding(0, px(6), 0, px(6)) }

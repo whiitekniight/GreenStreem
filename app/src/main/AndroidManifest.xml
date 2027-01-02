@@ -50,6 +50,7 @@
             </intent-filter>
         </receiver>
         <activity android:name=".PcRecorderActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
+        <activity android:name=".MyDownloadsActivity" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <activity android:name=".RecordingsActivity" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="false" android:screenOrientation="unspecified" android:theme="@style/Theme.GreenStreem.NoActionBar" />
         <activity android:name=".MaintenanceActivity" android:exported="false" />
         <activity

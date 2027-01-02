@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 internal object MovieDownloads {
-    class Job(val url: String, val name: String, val folder: MovieFolder) {
+    class Job(val url: String, val name: String, val folder: MovieFolder, val poster: String?) {
         val transfer = MovieTransfer { android.util.Log.i("MovieTransfer", it) }
     }
 
@@ -26,9 +26,9 @@ internal object MovieDownloads {
 
     // Reserve the slot before dispatching work. Movie details and Search use this same entry point.
     fun start(context: Context, url: String, title: String, extension: String?,
-              folder: MovieFolder = MovieFolder.current(context)): Boolean {
+              folder: MovieFolder = MovieFolder.current(context), poster: String? = null): Boolean {
         val c = context.applicationContext
-        val job = Job(url, MovieTransfer.name(title, extension, url), folder)
+        val job = Job(url, MovieTransfer.name(title, extension, url), folder, poster)
         if (!active.compareAndSet(null, job)) {
             toast(c, "A movie is already downloading. See Settings → Downloads.")
             return false
@@ -64,6 +64,9 @@ internal object MovieDownloads {
                     }
                 }
             }
+            val address = folder.addressKey(job.name)
+            c.getSharedPreferences("saved_movie_library", 0).edit().putBoolean("saved." + address, true).apply()
+            DownloadPosters.save(c, address, job.poster)
             "Movie saved"
         } catch (_: MovieExists) {
             "Movie already saved in this folder"
