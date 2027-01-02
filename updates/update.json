@@ -1,6 +1,6 @@
 {
-  "versionCode": 154,
-  "versionName": "1.10.18",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/33619c264216dacc5aff4b37c2dbb94eff698052/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Fixed movies that failed to download. GreenStreem now downloads one movie at a time to avoid extra provider connections. Go to Settings > Downloads to choose a NAS, USB drive, or device storage, see progress, or stop a download. Live TV recording settings stay the same."
+  "versionCode": 155,
+  "versionName": "1.10.19",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/c421928542e64d69782139a5fd1272f9da65382e/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Open Movies > My Downloads to play saved movies from your NAS, USB drive, or device. Resume where you left off, restart, or delete a saved copy. Playing a saved movie uses no provider stream."
 }
