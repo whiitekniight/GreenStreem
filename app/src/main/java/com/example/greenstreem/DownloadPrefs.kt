@@ -18,16 +18,6 @@ object DownloadPrefs {
     const val KEY_SMB_USERNAME = "download_smb_username"
     const val KEY_SMB_PASSWORD = "download_smb_password"
 
-    const val KEY_DOWNLOAD_STATUS = "download_status"
-    const val KEY_DOWNLOAD_TITLE = "download_title"
-    const val KEY_DOWNLOAD_TARGET = "download_target"
-    const val KEY_DOWNLOAD_PROGRESS = "download_progress"
-    const val KEY_DOWNLOAD_UPDATED_AT = "download_updated_at"
-    const val STATUS_IDLE = "idle"
-    const val STATUS_RUNNING = "running"
-    const val STATUS_DONE = "done"
-    const val STATUS_FAILED = "failed"
-
     fun publicDirectory(location: String): String {
         return when (location) {
             LOCATION_MOVIES -> Environment.DIRECTORY_MOVIES

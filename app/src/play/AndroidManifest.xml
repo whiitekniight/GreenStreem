@@ -13,6 +13,7 @@
         <activity android:name=".RecordingsActivity" tools:node="remove" />
         <activity android:name=".SharedRecordingsActivity" tools:node="remove" />
         <activity android:name=".PcRecorderActivity" tools:node="remove" />
+        <service android:name=".MovieDownloadService" tools:node="remove" />
         <service android:name=".RecordingService" tools:node="remove" />
         <service android:name=".RecordingShareService" tools:node="remove" />
         <receiver android:name=".RecordingAlarm" tools:node="remove" />

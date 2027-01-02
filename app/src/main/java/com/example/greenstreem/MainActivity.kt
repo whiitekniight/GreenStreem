@@ -2,7 +2,6 @@ package com.example.greenstreem
 
 import android.app.AlertDialog
 import android.app.Dialog
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -5186,7 +5185,7 @@ class MainActivity : FragmentActivity() {
             })
             buttons.addView(compactVodActionButton("Download") {
                 val url = item.directUrl ?: buildVodUrl(item.streamId, item.containerExtension)
-                downloadMovie(url, item.name, item.containerExtension)
+                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension)
             })
         } else if (item is XtreamSeries) {
             buttons.addView(compactVodActionButton("Open") {
@@ -5244,7 +5243,7 @@ class MainActivity : FragmentActivity() {
             })
             vodTopActionsBar.addView(compactVodActionButton("Download") {
                 val url = item.directUrl ?: buildVodUrl(item.streamId, item.containerExtension)
-                downloadMovie(url, item.name, item.containerExtension)
+                MovieDownloads.start(this@MainActivity, url, item.name, item.containerExtension)
             })
         } else if (item is XtreamSeries) {
             vodTopActionsBar.addView(compactVodActionButton("Open") {
@@ -5478,162 +5477,6 @@ class MainActivity : FragmentActivity() {
             }
         }
         currentActionDialog = null
-    }
-
-    private fun downloadMovie(url: String, title: String, extension: String?) {
-        val prefs = getSharedPreferences(DownloadPrefs.PREFS_NAME, MODE_PRIVATE)
-        val smbServer = prefs.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
-        val smbShare = prefs.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
-        if (smbServer.isNotBlank() && smbShare.isNotBlank()) {
-            downloadMovieToSmb(url, title, extension, prefs)
-            return
-        }
-        val manager = getSystemService(DownloadManager::class.java) ?: run {
-            Toast.makeText(this, "Downloads are not available on this device", Toast.LENGTH_LONG).show()
-            return
-        }
-        val location = prefs.getString(DownloadPrefs.KEY_LOCATION, DownloadPrefs.LOCATION_DOWNLOADS)
-            ?: DownloadPrefs.LOCATION_DOWNLOADS
-        val subfolder = prefs.getString(DownloadPrefs.KEY_SUBFOLDER, DownloadPrefs.DEFAULT_SUBFOLDER)
-            ?.let { DownloadPrefs.cleanPathSegment(it) }
-            ?.ifBlank { DownloadPrefs.DEFAULT_SUBFOLDER }
-            ?: DownloadPrefs.DEFAULT_SUBFOLDER
-        val safeTitle = title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(80).ifBlank { "movie" }
-        val ext = extension?.takeIf { it.isNotBlank() } ?: url.substringBefore('?').substringAfterLast('.', "mp4")
-        val destinationName = "$subfolder/$safeTitle.$ext"
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(safeTitle)
-            .setDescription("GreenStreem movie download to ${DownloadPrefs.locationLabel(location)}")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(DownloadPrefs.publicDirectory(location), destinationName)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
-        runCatching {
-            manager.enqueue(request)
-            updateDownloadStatus(
-                prefs,
-                DownloadPrefs.STATUS_RUNNING,
-                safeTitle,
-                "${DownloadPrefs.locationLabel(location)}/$destinationName",
-                0
-            )
-            Toast.makeText(this, "Download started", Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            updateDownloadStatus(
-                prefs,
-                DownloadPrefs.STATUS_FAILED,
-                safeTitle,
-                it.message ?: "Download failed",
-                0
-            )
-            Toast.makeText(this, "Download failed: ${it.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun downloadMovieToSmb(
-        url: String,
-        title: String,
-        extension: String?,
-        prefs: android.content.SharedPreferences
-    ) {
-        val server = prefs.getString(DownloadPrefs.KEY_SMB_SERVER, "").orEmpty()
-        val share = prefs.getString(DownloadPrefs.KEY_SMB_SHARE, "").orEmpty()
-        val folder = prefs.getString(DownloadPrefs.KEY_SMB_FOLDER, "").orEmpty()
-        val subfolder = prefs.getString(DownloadPrefs.KEY_SUBFOLDER, DownloadPrefs.DEFAULT_SUBFOLDER)
-            ?.let { DownloadPrefs.cleanPathSegment(it) }
-            ?.ifBlank { DownloadPrefs.DEFAULT_SUBFOLDER }
-            ?: DownloadPrefs.DEFAULT_SUBFOLDER
-        val targetFolder = DownloadPrefs.joinPath(folder, subfolder)
-        val username = prefs.getString(DownloadPrefs.KEY_SMB_USERNAME, "").orEmpty()
-        val password = prefs.getString(DownloadPrefs.KEY_SMB_PASSWORD, "").orEmpty()
-        val safeTitle = title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(80).ifBlank { "movie" }
-        val ext = extension?.takeIf { it.isNotBlank() } ?: url.substringBefore('?').substringAfterLast('.', "mp4")
-        val fileName = "$safeTitle.$ext"
-        val target = SmbBrowser.targetUrl(server, share, targetFolder)
-
-        updateDownloadStatus(prefs, DownloadPrefs.STATUS_RUNNING, safeTitle, target, 0)
-        Toast.makeText(this, "Network download started", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val connection = URL(url).openConnection()
-                    val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
-                    connection.getInputStream().use { input ->
-                        SmbBrowser.openOutputStream(server, username, password, share, targetFolder, fileName).use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            var copiedBytes = 0L
-                            var lastProgress = -1
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
-                                copiedBytes += count
-                                if (totalBytes > 0L) {
-                                    val progress = ((copiedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                    if (progress != lastProgress && (progress == 100 || progress - lastProgress >= 2)) {
-                                        lastProgress = progress
-                                        updateDownloadStatus(prefs, DownloadPrefs.STATUS_RUNNING, safeTitle, target, progress)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            result.onSuccess {
-                updateDownloadStatus(prefs, DownloadPrefs.STATUS_DONE, safeTitle, target, 100)
-                scheduleFinishedDownloadStatusClear(prefs, safeTitle)
-                Toast.makeText(this@MainActivity, "Saved to $target", Toast.LENGTH_LONG).show()
-            }.onFailure { error ->
-                updateDownloadStatus(
-                    prefs,
-                    DownloadPrefs.STATUS_FAILED,
-                    safeTitle,
-                    error.message ?: error.javaClass.simpleName,
-                    prefs.getInt(DownloadPrefs.KEY_DOWNLOAD_PROGRESS, 0)
-                )
-                Toast.makeText(
-                    this@MainActivity,
-                    "Network download failed: ${error.message ?: error.javaClass.simpleName}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    private fun scheduleFinishedDownloadStatusClear(
-        prefs: android.content.SharedPreferences,
-        title: String
-    ) {
-        Handler(Looper.getMainLooper()).postDelayed({
-            val currentStatus = prefs.getString(DownloadPrefs.KEY_DOWNLOAD_STATUS, DownloadPrefs.STATUS_IDLE)
-            val currentTitle = prefs.getString(DownloadPrefs.KEY_DOWNLOAD_TITLE, "").orEmpty()
-            if (currentStatus == DownloadPrefs.STATUS_DONE && currentTitle == title) {
-                prefs.edit()
-                    .putString(DownloadPrefs.KEY_DOWNLOAD_STATUS, DownloadPrefs.STATUS_IDLE)
-                    .remove(DownloadPrefs.KEY_DOWNLOAD_TITLE)
-                    .remove(DownloadPrefs.KEY_DOWNLOAD_TARGET)
-                    .putInt(DownloadPrefs.KEY_DOWNLOAD_PROGRESS, 0)
-                    .putLong(DownloadPrefs.KEY_DOWNLOAD_UPDATED_AT, System.currentTimeMillis())
-                    .apply()
-            }
-        }, 12000L)
-    }
-
-    private fun updateDownloadStatus(
-        prefs: android.content.SharedPreferences,
-        status: String,
-        title: String,
-        target: String,
-        progress: Int
-    ) {
-        prefs.edit()
-            .putString(DownloadPrefs.KEY_DOWNLOAD_STATUS, status)
-            .putString(DownloadPrefs.KEY_DOWNLOAD_TITLE, title)
-            .putString(DownloadPrefs.KEY_DOWNLOAD_TARGET, target)
-            .putInt(DownloadPrefs.KEY_DOWNLOAD_PROGRESS, progress.coerceIn(0, 100))
-            .putLong(DownloadPrefs.KEY_DOWNLOAD_UPDATED_AT, System.currentTimeMillis())
-            .apply()
     }
 
     private fun toggleMyList(item: Any) {

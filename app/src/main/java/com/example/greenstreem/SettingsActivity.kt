@@ -43,7 +43,7 @@ class SettingsActivity : AppCompatActivity() {
                 add(SettingItem("VPN", "Open your VPN app and check your connection.", R.drawable.gs_shield_check, 0xff55e8c7.toInt()))
                 add(SettingItem("Real-Debrid", "Connect and browse movie and episode sources.", R.drawable.gs_link, 0xffb695ff.toInt()))
             }
-            add(SettingItem("Downloads", proAwareDescription("Movie download location and network targets.", "Pro: movie downloads and network storage."), R.drawable.gs_download, 0xff70b9ff.toInt()))
+            add(SettingItem("Downloads", proAwareDescription("Save movies to this device, a USB drive or a NAS.", "Pro: movie downloads and network storage."), R.drawable.gs_download, 0xff70b9ff.toInt()))
             add(SettingItem("General", proAwareDescription("Core app behavior and global options.", "Pro: startup, clock, panel, and global options."), R.drawable.gs_sliders_horizontal, 0xffffbb5c.toInt()))
             add(SettingItem("Appearance", proAwareDescription("Theme and layout preferences.", "Pro: themes, colors, layout density, and channel-name cleanup."), R.drawable.gs_palette, 0xffe49bff.toInt()))
             add(SettingItem("Remote Control", proAwareDescription("Remote keys and navigation behavior.", "Pro: remote key customization and navigation behavior."), R.drawable.gs_gamepad_2, 0xff56dacd.toInt()))

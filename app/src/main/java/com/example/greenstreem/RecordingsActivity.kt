@@ -60,31 +60,6 @@ class RecordingsActivity : AppCompatActivity() {
         setColor(color)
         cornerRadius = px(radius).toFloat()
     }
-    internal fun chip(label: String, selected: Boolean = false, tint: Int? = null, action: () -> Unit) = TextView(this).apply {
-        text = label
-        textSize = if (narrow) 13f else 15f
-        gravity = android.view.Gravity.CENTER
-        setTextColor(Color.WHITE)
-        isFocusable = true
-        minimumHeight = px(44)
-        val pad = px(if (narrow) 8 else 16)
-        setPadding(pad, px(6), pad, px(6))
-        val active = panel(0xff26445a.toInt(), 24).apply {
-            AppearanceTheme.fade(this@RecordingsActivity)?.let {
-                orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                colors = intArrayOf(it.start,it.end)
-            }
-            setStroke(px(2),Color.WHITE)
-        }
-        val rest = panel(tint ?: if (selected) 0xff35435a.toInt() else 0xff292e39.toInt(), 24)
-        if (selected) rest.setStroke(px(1), AppearanceTheme.accentColor(this@RecordingsActivity))
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed),active)
-            addState(intArrayOf(android.R.attr.state_focused),active)
-            addState(intArrayOf(),rest)
-        }
-        setOnClickListener { action() }
-    }
     private fun Row.label() = (if (id in selectedRecordingIds) "✓  " else "") +
         (local?.title ?: remote!!.optString("title","Recording"))
     private fun Row.pending() = (local?.state ?: remote?.optString("state")) in listOf("Scheduled", "Recording")
@@ -196,7 +171,7 @@ class RecordingsActivity : AppCompatActivity() {
             })
         }
         val heading = line()
-        heading.place(chip("‹  Back") { onBackPressedDispatcher.onBackPressed() })
+        heading.place(storageChip("‹  Back") { onBackPressedDispatcher.onBackPressed() })
         heading.place(TextView(this).apply {
             text = "Recordings"
             setTypeface(null,android.graphics.Typeface.BOLD)
@@ -205,16 +180,16 @@ class RecordingsActivity : AppCompatActivity() {
         },1f)
         val tools = if (narrow) line() else heading
         val toolWeight = if (narrow) 1f else 0f
-        if(destination!=null) tools.place(chip("Storage") { chooseRecordingStorage() }, toolWeight)
-        tools.place(chip("Advanced") { advancedOptions() }, toolWeight)
+        if(destination!=null) tools.place(storageChip("Storage") { chooseRecordingStorage() }, toolWeight)
+        tools.place(storageChip("Advanced") { advancedOptions() }, toolWeight)
         val setup = line()
-        setup.place(chip("Record to NAS", tint=0xff334ea3.toInt()) { RecordingSetup(this,::showJobs).start(false) },1f)
-        setup.place(chip("Record to USB", tint=0xff116659.toInt()) { RecordingSetup(this,::showJobs).start(true) },1f)
-        setup.place(chip("Series", tint=0xff674092.toInt()) { seriesList() },if(narrow) .65f else 1f)
+        setup.place(storageChip("Record to NAS", tint=0xff334ea3.toInt()) { RecordingSetup(this,::showJobs).start(false) },1f)
+        setup.place(storageChip("Record to USB", tint=0xff116659.toInt()) { RecordingSetup(this,::showJobs).start(true) },1f)
+        setup.place(storageChip("Series", tint=0xff674092.toInt()) { seriesList() },if(narrow) .65f else 1f)
         val toolbar = line()
         tabs.clear()
         Tab.values().forEach { item ->
-            val button = chip(item.title, tab == item) {
+            val button = storageChip(item.title, tab == item) {
                 if (tab != item) {
                     tab = item
                     recordingList = null
@@ -224,10 +199,10 @@ class RecordingsActivity : AppCompatActivity() {
             tabs[item] = button
             toolbar.place(button, if (narrow) (if(item==Tab.SCHEDULE) 1.35f else 1f) else 0f)
         }
-        val delete = chip("Delete selected", tint = 0xffac2945.toInt()) {
+        val delete = storageChip("Delete selected", tint = 0xffac2945.toInt()) {
             confirmDelete(RecordingSchedule.jobs(this).filter { it.id in selectedRecordingIds && canDelete(it) })
         }
-        val clear = chip("Clear selection") {
+        val clear = storageChip("Clear selection") {
             recordingList?.requestFocus()
             selectedRecordingIds.clear()
             updateChecks()
@@ -287,11 +262,11 @@ class RecordingsActivity : AppCompatActivity() {
         })
         storage.place(location,1f)
         status.place(storage,1f)
-        status.place(chip(if (destination == null) "Other storage" else "TV guide") {
+        status.place(storageChip(if (destination == null) "Other storage" else "TV guide") {
             if (destination == null) chooseRecordingStorage() else openGuide()
         })
         if (layout.alarms) {
-            root.addView(chip("Allow alarms to schedule recordings") {
+            root.addView(storageChip("Allow alarms to schedule recordings") {
                 runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }
                     .onFailure { Toast.makeText(this,"Enable Alarms & reminders in Android Settings",Toast.LENGTH_LONG).show() }
             })
@@ -459,7 +434,7 @@ class RecordingsActivity : AppCompatActivity() {
             setLineSpacing(px(3).toFloat(),1f)
             setPadding(0,px(6),0,px(10))
         })
-        card.addView(chip(if(destination == null) "Open TV guide" else "How recording works") {
+        card.addView(storageChip(if(destination == null) "Open TV guide" else "How recording works") {
             if (destination == null) openGuide() else recordingHelp()
         })
         root.addView(empty,LinearLayout.LayoutParams(-1,0,1f))

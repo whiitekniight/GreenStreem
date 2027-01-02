@@ -36,6 +36,7 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.GreenStreem">
 
+        <service android:name=".MovieDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".RecordingService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".RecordingShareService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".CastMediaRelayService" android:exported="false" android:foregroundServiceType="connectedDevice" />

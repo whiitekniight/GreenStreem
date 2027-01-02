@@ -18,8 +18,10 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
     private var fallbackUi=false
     private var argumentsForLibrary = false
     private var argumentsForCasts = false
+    private var movieDownloads = false
     private var seriesFixture: String? = null
     override fun onCreate(arguments: android.os.Bundle?) {
+        movieDownloads = arguments?.getString("movieDownloads") == "true"
         seriesFixture = arguments?.getString("seriesFixture")
         castStartup=arguments?.getString("castStartup")=="true"
         argumentsForLibrary = arguments?.getString("libraryUi") == "true"
@@ -28,6 +30,12 @@ class RecordingLifecycleTest : android.app.Instrumentation() {
     override fun onStart() {
         val result=android.os.Bundle()
         try {
+            if (movieDownloads) {
+                val report = MovieDownloadChecks(this).run()
+                result.putString("stream",report)
+                finish(if ("FAIL" in report) 0 else -1,result)
+                return
+            }
             seriesFixture?.let {
                 SeriesRecordingChecks(this).run(it)
                 result.putString("stream", "PASS: episode matching, refresh, fallback, device and server Keep/Delete, successor preserved")

@@ -45,12 +45,6 @@ object SmbBrowser {
             .sortedBy { it.name.lowercase() }
     }
 
-    fun createFolder(server: String, username: String, password: String, share: String, folder: String, name: String) {
-        val cleanName = DownloadPrefs.cleanPathSegment(name).ifBlank { return }
-        val target = SmbFile(directoryUrl(server, share, join(folder, cleanName)), context(username, password))
-        if (!target.exists()) target.mkdirs()
-    }
-
     fun checkShare(server:String,user:String,password:String,share:String,folder:String, mode: Mode) {
         SmbFile(directoryUrl(server,share,folder),context(user,password,mode)).use {
             it.connect()
@@ -67,20 +61,26 @@ object SmbBrowser {
         }
     }
 
-    fun openOutputStream(
-        server: String,
-        username: String,
-        password: String,
-        share: String,
-        folder: String,
-        fileName: String
-    ): OutputStream {
-        val target = SmbFile(fileUrl(server, share, folder, fileName), context(username, password))
-        target.parent?.let { parentUrl ->
-            val parent = SmbFile(parentUrl, context(username, password))
-            if (!parent.exists()) parent.mkdirs()
+    internal fun writeMovie(target: MovieFolder.Nas, name: String, copy: (OutputStream) -> Unit) {
+        val ctx = context(target.user, target.password, target.mode)
+        val dir = directoryUrl(target.host, target.share, target.folder)
+        SmbFile(dir, ctx).use {
+            if (!it.exists()) it.mkdirs()
+            check(it.isDirectory)
         }
-        return target.outputStream
+        SmbFile(dir + name, ctx).use { destination ->
+            if (destination.exists()) throw MovieExists()
+            SmbFile(dir + "gs-" + java.util.UUID.randomUUID() + ".part", ctx).use { partial ->
+                partial.createNewFile()
+                try {
+                    partial.outputStream.use(copy)
+                    partial.renameTo(destination, false)
+                } catch (error: Throwable) {
+                    runCatching { partial.delete() }
+                    throw error
+                }
+            }
+        }
     }
 
     fun testRecordingFolder(server: String, user: String, password: String, share: String, folder: String, mode: Mode) {
