@@ -1,6 +1,6 @@
 {
-  "versionCode": 153,
-  "versionName": "1.10.17",
-  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/7786286bf50b433cf2aae2a8eeec862112c2a4e3/greenstreem-site/downloads/greenstreem-customer.apk",
-  "notes": "Fixed a crash when a movie cast ended or failed. GreenStreem now gives Samsung TVs more time to open large movies before trying another playback method."
+  "versionCode": 154,
+  "versionName": "1.10.18",
+  "apkUrl": "https://raw.githubusercontent.com/whiitekniight/GreenStreem/33619c264216dacc5aff4b37c2dbb94eff698052/greenstreem-site/downloads/greenstreem-customer.apk",
+  "notes": "Fixed movies that failed to download. GreenStreem now downloads one movie at a time to avoid extra provider connections. Go to Settings > Downloads to choose a NAS, USB drive, or device storage, see progress, or stop a download. Live TV recording settings stay the same."
 }
